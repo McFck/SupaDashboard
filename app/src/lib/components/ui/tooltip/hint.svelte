@@ -16,7 +16,7 @@
     <Trigger>
       {#snippet child({ props })}{@render children(props)}{/snippet}
     </Trigger>
-    <Content {side} sideOffset={6} class="bg-popover text-popover-foreground ring-1 ring-border" arrowClasses="bg-popover fill-popover">
+    <Content {side} sideOffset={6} class="bg-popover text-popover-foreground ring-1 ring-border" arrowClasses="fill-popover stroke-border">
       {text}
       {#if keys.length}<span class="flex items-center gap-0.5">{#each keys as key, i (key)}{#if i}<span class="text-muted-foreground">+</span>{/if}<Kbd>{key}</Kbd>{/each}</span>{/if}
     </Content>
