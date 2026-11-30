@@ -51,6 +51,7 @@
     selected = null,
     availableWidth,
     availableHeight,
+    visible,
     pageRenderVisible = false,
     resolvePresentation,
     onselect,
@@ -68,6 +69,8 @@
     selected?: Selection;
     availableWidth?: number;
     availableHeight?: number;
+    /** Explicit visibility override for mini-pages hosted inside islands; defaults to activePage check. */
+    visible?: boolean;
     pageRenderVisible?: boolean;
     onselect?: (s: Selection, target?: LayoutTarget) => void;
     resolvePresentation?: (control: ControlConfig, variantIndex: number) => TilePresentation;
@@ -338,7 +341,8 @@
     {@const resizing = active?.id === item.id && active.mode === 'resize' ? active : null}
     {@const renderItem = resizing ? resizing.validResize : item}
     {@const variantIndex = settings.variants[control.id] ?? 0}
-    {@const pageVisible = !editorPreview && (editing || page.id === $runtimeView.activePage)}
+    {@const pageVisible =
+      !editorPreview && (editing || (visible ?? page.id === $runtimeView.activePage))}
     {@const pageRendered = !editorPreview && (editing || pageRenderVisible)}
     {@const presentation = resolvePresentation?.(control, variantIndex)}
     {@const lifted = active?.id === item.id && active.moved && active.mode === 'move'}

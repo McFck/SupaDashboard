@@ -44,6 +44,16 @@
       updatePinnedIsland(id, (current) => ({ ...current, header: value }), 'Pinned island header');
     }
   }
+
+  function setTransition(id: string, value: string) {
+    if (value === 'slide' || value === 'fade' || value === 'scale' || value === 'none') {
+      updatePinnedIsland(
+        id,
+        (current) => ({ ...current, transition: value === 'slide' ? undefined : value }),
+        'Pinned island transition',
+      );
+    }
+  }
 </script>
 
 <div class="grid gap-3">
@@ -124,6 +134,20 @@
             value="bottom"
             class="flex-1">Bottom</ToggleGroup.Item
           >
+        </ToggleGroup.Root>
+      </Row>
+      <Row label="Transition">
+        <ToggleGroup.Root
+          type="single"
+          variant="outline"
+          aria-label="Pinned island transition"
+          value={island.transition ?? 'slide'}
+          onValueChange={(value) => setTransition(island.id, value)}
+        >
+          <ToggleGroup.Item value="slide">Slide</ToggleGroup.Item>
+          <ToggleGroup.Item value="fade">Fade</ToggleGroup.Item>
+          <ToggleGroup.Item value="scale">Scale</ToggleGroup.Item>
+          <ToggleGroup.Item value="none">None</ToggleGroup.Item>
         </ToggleGroup.Root>
       </Row>
       <Row label="Title">

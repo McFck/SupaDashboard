@@ -25,6 +25,7 @@
   islandId={control.id}
   title={options.title}
   header={options.header}
+  transition={options.transition ?? 'slide'}
   tabs={options.tabs}
   parentVisible={pageVisible}
   pageRenderVisible={pageRendered}

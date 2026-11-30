@@ -5,12 +5,14 @@ import type { Page, Settings } from '../settings/schema';
 
 export const ISLAND_EDGES = ['right', 'left', 'bottom', 'top'] as const;
 export const ISLAND_HEADERS = ['auto', 'top', 'bottom'] as const;
+export const ISLAND_TRANSITIONS = ['slide', 'fade', 'scale', 'none'] as const;
 export const ISLAND_STATUS_MODES = ['auto', 'dot', 'value', 'off'] as const;
 export const MAX_PINNED_ISLANDS = 4;
 export const PINNED_SIZE = { min: 14, max: 50, default: 26 } as const;
 
 export type IslandEdge = (typeof ISLAND_EDGES)[number];
 export type IslandHeaderMode = (typeof ISLAND_HEADERS)[number];
+export type IslandTransition = (typeof ISLAND_TRANSITIONS)[number];
 export type IslandStatusMode = (typeof ISLAND_STATUS_MODES)[number];
 
 export type IslandTab = {
@@ -26,6 +28,7 @@ export type IslandTab = {
 export type IslandOptions = {
   title?: string;
   header: IslandHeaderMode;
+  transition?: IslandTransition;
   tabs: IslandTab[];
 };
 
@@ -37,6 +40,7 @@ export type PinnedIsland = {
   /** Viewport percentage along its docked axis (width for left/right, height for top/bottom). */
   size: number;
   header: IslandHeaderMode;
+  transition?: IslandTransition;
   /** Keep visible on non-Deck applets such as Subway. */
   showOnApplets: boolean;
   tabs: IslandTab[];
@@ -120,10 +124,18 @@ export function normalizeIslandOptions(raw: unknown): IslandOptions {
   if (raw.header !== undefined && !(ISLAND_HEADERS as readonly unknown[]).includes(raw.header)) {
     throw new Error('Island header mode is unknown');
   }
+  if (
+    raw.transition !== undefined &&
+    !(ISLAND_TRANSITIONS as readonly unknown[]).includes(raw.transition)
+  ) {
+    throw new Error('Island transition is unknown');
+  }
   const title = raw.title?.trim();
+  const transition = raw.transition as IslandTransition | undefined;
   return {
     ...(title ? { title } : {}),
     header: (raw.header as IslandHeaderMode | undefined) ?? 'auto',
+    ...(transition && transition !== 'slide' ? { transition } : {}),
     tabs: normalizeTabs(raw.tabs),
   };
 }
@@ -160,6 +172,12 @@ export function normalizePinnedIslands(raw: unknown): PinnedIsland[] {
     ) {
       throw new Error('Pinned island header mode is unknown');
     }
+    if (
+      entry.transition !== undefined &&
+      !(ISLAND_TRANSITIONS as readonly unknown[]).includes(entry.transition)
+    ) {
+      throw new Error('Pinned island transition is unknown');
+    }
     if (entry.showOnApplets !== undefined && typeof entry.showOnApplets !== 'boolean') {
       throw new Error('Pinned island applet visibility must be a boolean');
     }
@@ -175,6 +193,7 @@ export function normalizePinnedIslands(raw: unknown): PinnedIsland[] {
     }
     usedEdges.add(edge);
     const title = entry.title?.trim();
+    const transition = entry.transition as IslandTransition | undefined;
     const rawSize = entry.size ?? PINNED_SIZE.default;
     const size = Math.min(PINNED_SIZE.max, Math.max(PINNED_SIZE.min, Math.round(rawSize)));
     result.push({
@@ -184,6 +203,7 @@ export function normalizePinnedIslands(raw: unknown): PinnedIsland[] {
       edge,
       size,
       header: (entry.header as IslandHeaderMode | undefined) ?? 'auto',
+      ...(transition && transition !== 'slide' ? { transition } : {}),
       showOnApplets: entry.showOnApplets === true,
       tabs: normalizeTabs(entry.tabs),
     });

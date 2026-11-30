@@ -29,6 +29,16 @@
       );
     }
   }
+
+  function setTransition(value: string) {
+    if (value === 'slide' || value === 'fade' || value === 'scale' || value === 'none') {
+      updateIslandControlOptions(
+        control.id,
+        (current) => ({ ...current, transition: value === 'slide' ? undefined : value }),
+        'Island transition',
+      );
+    }
+  }
 </script>
 
 <Section title="Island">
@@ -66,6 +76,20 @@
         value="bottom"
         class="flex-1">Bottom</ToggleGroup.Item
       >
+    </ToggleGroup.Root>
+  </Row>
+  <Row label="Transition">
+    <ToggleGroup.Root
+      type="single"
+      variant="outline"
+      aria-label="Island transition"
+      value={options.transition ?? 'slide'}
+      onValueChange={setTransition}
+    >
+      <ToggleGroup.Item value="slide">Slide</ToggleGroup.Item>
+      <ToggleGroup.Item value="fade">Fade</ToggleGroup.Item>
+      <ToggleGroup.Item value="scale">Scale</ToggleGroup.Item>
+      <ToggleGroup.Item value="none">None</ToggleGroup.Item>
     </ToggleGroup.Root>
   </Row>
 </Section>

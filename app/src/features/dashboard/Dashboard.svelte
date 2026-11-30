@@ -18,6 +18,7 @@
   import PageDots from './PageDots.svelte';
   import ResizeGrips from './ResizeGrips.svelte';
   import PinnedIslands from '../islands/ui/PinnedIslands.svelte';
+  import { islandTabOptions, resolveActiveTab } from '../islands/model';
 
   const { requestPageChange } = runtimeCommands;
 
@@ -69,9 +70,26 @@
   });
 
   $effect(() => {
-    setMediaContentPages(
+    const visiblePages = new Set(
       pager.frames.filter((frame) => frame.mediaVisible).map((frame) => frame.id),
     );
+    const tabs = $runtimeView.islandTabs ?? {};
+    for (const pinned of activePinned) {
+      const active = resolveActiveTab(pinned.tabs, tabs[pinned.id]);
+      if (active) {
+        visiblePages.add(active.pageId);
+      }
+    }
+    for (const item of page.items) {
+      const control = settings.controls.find((entry) => entry.id === item.control);
+      if (control?.type === 'island') {
+        const active = resolveActiveTab(islandTabOptions(control).tabs, tabs[control.id]);
+        if (active) {
+          visiblePages.add(active.pageId);
+        }
+      }
+    }
+    setMediaContentPages([...visiblePages]);
   });
 
   onMount(() => {

@@ -1,21 +1,24 @@
 <script lang="ts">
-  import ArrowDown from '@lucide/svelte/icons/arrow-down';
-  import ArrowUp from '@lucide/svelte/icons/arrow-up';
+  import { prefersReducedMotion as reducedMotion } from 'svelte/motion';
   import ExternalLink from '@lucide/svelte/icons/external-link';
+  import GripVertical from '@lucide/svelte/icons/grip-vertical';
+  import Layers from '@lucide/svelte/icons/layers';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Plus from '@lucide/svelte/icons/plus';
+  import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import Trash2 from '@lucide/svelte/icons/trash-2';
-  import { Button } from '$lib/components/ui/button';
-  import { Input } from '$lib/components/ui/input';
   import { toast } from 'svelte-sonner';
+  import { Badge } from '$lib/components/ui/badge';
+  import { Button } from '$lib/components/ui/button';
+  import { sortable } from '$lib/sortable/sortable';
+  import { springDuration, springProgress } from '$lib/spring';
   import { runtimeView } from '../../../app/runtime/state';
-  import { parseAppVariable } from '../../apps/keys';
-  import Choice from '../../plugins/ui/Choice.svelte';
-  import SuggestionInput from '../../plugins/ui/SuggestionInput.svelte';
+  import Icon from '../../controls/ui/Icon.svelte';
   import { settings } from '../../settings/state.svelte';
-  import Row from '../../../panel/ui/Row.svelte';
   import { createMiniPage } from '../commands';
-  import type { IslandTab } from '../model';
+  import { tabDisplayLabel, type IslandTab } from '../model';
+  import { resolveTabStatus } from '../status';
+  import IslandTabDialog from './IslandTabDialog.svelte';
 
   let {
     tabs,
@@ -31,35 +34,59 @@
     oneditpage?: (pageId: string) => void;
   } = $props();
 
+  let list = $state<HTMLElement>();
+  let dialogOpen = $state(false);
+  let editingId = $state<string>();
+  let skipFlip = false;
+
   const pages = $derived(
     settings.deck.pages.filter((page) => !page.applet && !excludePageIds.includes(page.id)),
   );
-  const pageOptions = $derived(pages.map((page) => ({ value: page.id, label: page.name })));
-  const variableOptions = $derived([
-    { value: '', label: 'Auto' },
-    ...Object.values($runtimeView.variables.records)
-      .filter((record) => !parseAppVariable(record.definition.id))
-      .map((record) => ({
-        value: record.definition.id,
-        label: record.definition.name,
-        unavailable: record.definition.available === false,
-      })),
-  ]);
-  const statusOptions = [
-    { value: 'auto', label: 'Auto' },
-    { value: 'dot', label: 'Dot' },
-    { value: 'value', label: 'Value' },
-    { value: 'off', label: 'Off' },
-  ];
+  const editedTab = $derived(tabs.find((tab) => tab.id === editingId) ?? null);
 
-  function update(index: number, patch: Partial<IslandTab>) {
-    onchange(tabs.map((tab, i) => (i === index ? { ...tab, ...patch } : tab)));
+  function reorder(from: number, to: number) {
+    if (to < 0 || to >= tabs.length) {
+      return;
+    }
+    const next = [...tabs];
+    [next[from], next[to]] = [next[to], next[from]];
+    onchange(next);
   }
 
-  function move(index: number, direction: -1 | 1) {
-    const next = [...tabs];
-    [next[index], next[index + direction]] = [next[index + direction], next[index]];
-    onchange(next);
+  function dragged(from: number, to: number) {
+    skipFlip = true;
+    reorder(from, to);
+    setTimeout(() => {
+      skipFlip = false;
+    }, 50);
+  }
+
+  function handleKeydown(event: KeyboardEvent, index: number) {
+    const to = event.key === 'ArrowUp' ? index - 1 : event.key === 'ArrowDown' ? index + 1 : -1;
+    if (to < 0 || to >= tabs.length) {
+      return;
+    }
+    event.preventDefault();
+    reorder(index, to);
+  }
+
+  function flip(_node: Element, { from, to }: { from: DOMRect; to: DOMRect }) {
+    const offset = from.top - to.top;
+    const instant = reducedMotion.current || skipFlip || !offset;
+    return {
+      duration: instant ? 0 : springDuration(Math.abs(offset)),
+      css: (time: number) =>
+        `transform: translateY(${offset * (1 - springProgress(0.52 * time))}px)`,
+    };
+  }
+
+  function configure(tab: IslandTab) {
+    editingId = tab.id;
+    dialogOpen = true;
+  }
+
+  function saveTab(next: IslandTab) {
+    onchange(tabs.map((tab) => (tab.id === next.id ? next : tab)));
   }
 
   function append(pageId: string) {
@@ -86,98 +113,98 @@
     append(pageId);
   }
 
-  function setStatus(index: number, value: string) {
-    if (value === 'auto' || value === 'dot' || value === 'value' || value === 'off') {
-      update(index, { statusMode: value });
-    }
+  function status(tab: IslandTab) {
+    const page = settings.deck.pages.find((candidate) => candidate.id === tab.pageId);
+    return resolveTabStatus(tab, page, settings.controls, $runtimeView.variables);
   }
 </script>
 
 <div class="grid gap-3">
-  {#each tabs as tab, index (tab.id)}
-    {@const page = settings.deck.pages.find((candidate) => candidate.id === tab.pageId)}
-    {@const pageName = page?.name ?? tab.pageId}
-    <div class="grid gap-2.5 rounded-xl bg-card p-3">
-      <div class="flex min-w-0 items-center gap-1">
-        <span class="min-w-0 flex-1 truncate text-sm font-semibold">{index + 1}. {pageName}</span>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Move tab up"
-          disabled={index === 0}
-          onclick={() => move(index, -1)}><ArrowUp /></Button
+  <div
+    bind:this={list}
+    use:sortable={{
+      axis: 'y',
+      items: () => [...(list?.querySelectorAll<HTMLElement>('[data-tab-card]') ?? [])],
+      handle: '[data-sort-handle]',
+      onmove: dragged,
+    }}
+    class="relative grid gap-2"
+  >
+    {#each tabs as tab, index (tab.id)}
+      {@const page = settings.deck.pages.find((candidate) => candidate.id === tab.pageId)}
+      {@const badge = status(tab)}
+      <div
+        data-tab-card
+        animate:flip
+        class="flex min-w-0 items-center gap-2.5 rounded-xl bg-card px-3 py-2.5 transition-[transform,box-shadow] duration-200 ease-out"
+      >
+        {#if tabs.length > 1}
+          <button
+            type="button"
+            data-sort-handle
+            aria-label="Reorder tab"
+            class="grid h-7 w-4 shrink-0 cursor-grab touch-none place-items-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 active:cursor-grabbing"
+            onkeydown={(event) => handleKeydown(event, index)}
+            ><GripVertical class="size-4" /></button
+          >
+        {/if}
+        <span
+          class="grid size-8 shrink-0 place-items-center rounded-lg bg-white/[.06] text-muted-foreground"
         >
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Move tab down"
-          disabled={index === tabs.length - 1}
-          onclick={() => move(index, 1)}><ArrowDown /></Button
+          {#if tab.icon}<Icon
+              name={tab.icon}
+              size={17}
+            />{:else}<Layers class="size-[17px]" />{/if}
+        </span>
+        <button
+          type="button"
+          class="flex min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          onclick={() => configure(tab)}
         >
-        {#if page && oneditpage}
+          <span class="min-w-0 truncate text-sm font-semibold"
+            >{tabDisplayLabel(tab, settings.deck.pages)}</span
+          >
+          {#if tab.label && page && tab.label.trim() !== page.name}
+            <Badge
+              variant="outline"
+              class="max-w-24 shrink truncate text-muted-foreground">{page.name}</Badge
+            >
+          {/if}
+          {#if badge}
+            <span
+              class="inline-flex shrink-0 items-center gap-1 rounded-full bg-green-400/10 px-1.5 py-0.5 text-[11px] text-green-300"
+            >
+              <span class="size-1.5 rounded-full bg-green-400"></span>{badge.text}
+            </span>
+          {:else if tab.statusMode === 'off'}
+            <span class="shrink-0 text-xs text-muted-foreground">Off</span>
+          {/if}
+        </button>
+        <div class="flex shrink-0 items-center gap-0.5">
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label="Edit page"
-            onclick={() => oneditpage?.(tab.pageId)}><ExternalLink /></Button
+            aria-label="Configure tab"
+            onclick={() => configure(tab)}><SlidersHorizontal /></Button
           >
-        {/if}
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Remove tab"
-          onclick={() => onchange(tabs.filter((_, i) => i !== index))}><Trash2 /></Button
-        >
+          {#if page && oneditpage}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Edit page"
+              onclick={() => oneditpage?.(tab.pageId)}><ExternalLink /></Button
+            >
+          {/if}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Remove tab"
+            onclick={() => onchange(tabs.filter((entry) => entry.id !== tab.id))}><Trash2 /></Button
+          >
+        </div>
       </div>
-      <Row label="Page">
-        <Choice
-          aria-label="Page"
-          value={tab.pageId}
-          options={[
-            ...pageOptions,
-            ...(!pageOptions.some((option) => option.value === tab.pageId)
-              ? [{ value: tab.pageId, label: pageName, unavailable: true }]
-              : []),
-          ]}
-          onchange={(pageId) => update(index, { pageId })}
-        />
-      </Row>
-      <Row label="Label">
-        <Input
-          aria-label="Tab label"
-          value={tab.label ?? ''}
-          placeholder={pageName}
-          oninput={(event) => update(index, { label: event.currentTarget.value || undefined })}
-        />
-      </Row>
-      <Row label="Status">
-        <Choice
-          aria-label="Status"
-          value={tab.statusMode ?? 'auto'}
-          options={statusOptions}
-          onchange={(value) => setStatus(index, value)}
-        />
-      </Row>
-      {#if tab.statusMode !== 'off'}
-        <Row label="Variable">
-          <SuggestionInput
-            aria-label="Status variable"
-            value={tab.statusVariable ?? ''}
-            placeholder="Auto"
-            suggestions={[
-              ...variableOptions,
-              ...(tab.statusVariable &&
-              !variableOptions.some((option) => option.value === tab.statusVariable)
-                ? [{ value: tab.statusVariable, label: tab.statusVariable, unavailable: true }]
-                : []),
-            ]}
-            onchange={(statusVariable) =>
-              update(index, { statusVariable: statusVariable || undefined })}
-          />
-        </Row>
-      {/if}
-    </div>
-  {/each}
+    {/each}
+  </div>
   <div class="flex gap-2">
     <Button
       variant="secondary"
@@ -192,3 +219,12 @@
     >
   </div>
 </div>
+
+<IslandTabDialog
+  bind:open={dialogOpen}
+  tab={editedTab}
+  allTabs={tabs}
+  {excludePageIds}
+  {defaultGrid}
+  onsave={saveTab}
+/>

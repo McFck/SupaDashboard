@@ -27,6 +27,7 @@
     islandId={island.id}
     title={island.title}
     header={island.header}
+    transition={island.transition ?? 'slide'}
     tabs={island.tabs}
     parentVisible={true}
     pageRenderVisible={!editorPreview}

@@ -66,12 +66,31 @@ describe('island options', () => {
     ]);
   });
 
+  it.each(['slide', 'fade', 'scale', 'none'] as const)(
+    'normalizes island transition %s',
+    (transition) => {
+      expect(normalizeIslandOptions({ transition }).transition).toBe(
+        transition === 'slide' ? undefined : transition,
+      );
+    },
+  );
+
+  it.each(['slide', 'fade', 'scale', 'none'] as const)(
+    'normalizes pinned island transition %s',
+    (transition) => {
+      expect(normalizePinnedIslands([{ edge: 'left', transition }])[0].transition).toBe(
+        transition === 'slide' ? undefined : transition,
+      );
+    },
+  );
+
   it.each([
     { tabs: 'wrong' },
     { tabs: [{}] },
     { tabs: [{ pageId: '' }] },
     { tabs: [{ pageId: 'page-1', statusMode: 'unknown' }] },
     { header: 'side' },
+    { transition: 'flip' },
   ])('rejects malformed island options: %j', (raw) => {
     expect(() => normalizeIslandOptions(raw)).toThrow();
   });
@@ -82,6 +101,7 @@ describe('island options', () => {
     { raw: [{ edge: 'left', enabled: 'yes' }] },
     { raw: [{ edge: 'left', showOnApplets: 1 }] },
     { raw: [{ edge: 'left', tabs: [{ pageId: 2 }] }] },
+    { raw: [{ edge: 'left', transition: 'flip' }] },
   ])('rejects malformed pinned islands: %j', ({ raw }) => {
     expect(() => normalizePinnedIslands(raw)).toThrow();
   });
