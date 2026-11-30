@@ -34,6 +34,8 @@
   let pageHost: HTMLDivElement;
   let gaps = $state<DragGaps>();
   let cursor = $state<DashboardCursor>();
+  let shownPage = '';
+  let suppressClick = false;
 
   const dashboard = new DashboardWindow(
     () => settings.display,
@@ -85,7 +87,12 @@
   // The page changed from outside a swipe (dots, actions, another window) or the page order, applet or
   // fullscreen state changed.
   $effect(() => {
-    pager.reconcile(page.id);
+    const id = page.id;
+    if (shownPage && shownPage !== id) {
+      suppressClick = true;
+    }
+    shownPage = id;
+    pager.reconcile(id);
   });
 
   // The visible page's geometry or placements changed: the drag areas move with them.
@@ -122,6 +129,22 @@
       console.warn('page navigation', error),
     );
   }
+
+  function pointerDownCapture(event: PointerEvent) {
+    if (event.isPrimary && event.button === 0) {
+      suppressClick = false;
+    }
+    pager.pointerDown(event);
+  }
+
+  // Drop the trailing browser click from a pointerup gesture (e.g. Go to Page button) that just switched pages.
+  function clickCapture(event: MouseEvent) {
+    if (suppressClick && event.detail > 0) {
+      suppressClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
 </script>
 
 <div
@@ -133,7 +156,8 @@
   data-cursor={cursor?.visible ? 'mouse' : 'hidden'}
   style:border-radius="{dashboard.appliedFullscreen ? 0 : bg.radius}px"
   bind:this={shell}
-  onpointerdowncapture={pager.pointerDown}
+  onpointerdowncapture={pointerDownCapture}
+  onclickcapture={clickCapture}
   onpointerenter={dashboard.pointerEnter}
   onpointerleave={dashboard.pointerLeave}
 >
