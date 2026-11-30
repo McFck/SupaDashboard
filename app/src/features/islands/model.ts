@@ -9,7 +9,18 @@ export const ISLAND_HEADERS = ['auto', 'top', 'bottom'] as const;
 export const ISLAND_TRANSITIONS = ['slide', 'fade', 'scale', 'none'] as const;
 export const ISLAND_STATUS_MODES = ['auto', 'dot', 'value', 'off'] as const;
 export const MAX_PINNED_ISLANDS = 4;
-export const PINNED_SIZE = { min: 14, max: 50, default: 26 } as const;
+/** Pinned island dock thickness in visible rows (top/bottom) or columns (left/right). */
+export const PINNED_SIZE = { min: 1, max: 3, default: 2 } as const;
+
+const HORIZONTAL_DOCK_PERCENT: Readonly<Record<number, number>> = { 1: 18, 2: 30, 3: 42 };
+const VERTICAL_DOCK_PERCENT: Readonly<Record<number, number>> = { 1: 22, 2: 36, 3: 48 };
+
+export function pinnedDockPercent(edge: IslandEdge, size: number): number {
+  const bands = Math.min(PINNED_SIZE.max, Math.max(PINNED_SIZE.min, Math.round(size)));
+  return edge === 'left' || edge === 'right'
+    ? HORIZONTAL_DOCK_PERCENT[bands]
+    : VERTICAL_DOCK_PERCENT[bands];
+}
 
 export type IslandEdge = (typeof ISLAND_EDGES)[number];
 export type IslandHeaderMode = (typeof ISLAND_HEADERS)[number];
@@ -203,7 +214,10 @@ export function normalizePinnedIslands(raw: unknown): PinnedIsland[] {
     const title = entry.title?.trim();
     const transition = entry.transition as IslandTransition | undefined;
     const rawSize = entry.size ?? PINNED_SIZE.default;
-    const size = Math.min(PINNED_SIZE.max, Math.max(PINNED_SIZE.min, Math.round(rawSize)));
+    // Map legacy v25 percentage sizes (14..50) into 1..3 visible bands cleanly.
+    const mapped =
+      rawSize > PINNED_SIZE.max ? (rawSize <= 21 ? 1 : rawSize <= 35 ? 2 : 3) : Math.round(rawSize);
+    const size = Math.min(PINNED_SIZE.max, Math.max(PINNED_SIZE.min, mapped));
     result.push({
       id: uniqueId(entry.id, usedIds, 'pinned'),
       enabled: entry.enabled !== false,

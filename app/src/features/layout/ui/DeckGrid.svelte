@@ -53,6 +53,8 @@
     availableWidth,
     availableHeight,
     fill = false,
+    visibleCols,
+    visibleRows,
     visible,
     pageRenderVisible = false,
     resolvePresentation,
@@ -72,6 +74,8 @@
     availableWidth?: number;
     availableHeight?: number;
     fill?: boolean;
+    visibleCols?: number;
+    visibleRows?: number;
     visible?: boolean;
     pageRenderVisible?: boolean;
     onselect?: (s: Selection, target?: LayoutTarget) => void;
@@ -103,7 +107,9 @@
   const metrics = $derived(
     availableWidth == null || availableHeight == null ? intrinsic : (lastFit ?? intrinsic),
   );
-  const box = $derived(resolveGridBox(deck, metrics, fill, availableWidth, availableHeight));
+  const box = $derived(
+    resolveGridBox(deck, metrics, fill, availableWidth, availableHeight, visibleCols, visibleRows),
+  );
   const pitch = $derived(metrics.cell + metrics.gap);
   const items = $derived(
     deck.items.flatMap((item) => {

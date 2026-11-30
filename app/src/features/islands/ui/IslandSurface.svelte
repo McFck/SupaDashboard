@@ -1,28 +1,23 @@
 <script lang="ts">
   // Renders a tabbed mini-page island with persistent mounted tab panels (no remount or state reset on switch).
-  import { onDestroy, tick, untrack } from 'svelte';
-  import { Badge } from '$lib/components/ui/badge';
+  import { onDestroy, untrack } from 'svelte';
   import { runtimeCommands } from '../../../app/runtime/commands';
   import { runtimeView } from '../../../app/runtime/state';
   import { settings } from '../../settings/state.svelte';
   import DeckGrid from '../../layout/ui/DeckGrid.svelte';
-  import Icon from '../../controls/ui/Icon.svelte';
   import { getIslandAncestry, setIslandAncestry } from '../context';
   import {
     cropPageLayout,
     resolveActiveTab,
-    stepIslandTab,
     tabDisplayLabel,
     tabTargetPage,
     type IslandHeaderMode,
     type IslandTab,
     type IslandTransition,
   } from '../model';
-  import { resolveTabStatus } from '../status';
+  import IslandHeader from './IslandHeader.svelte';
   import { IslandMotion } from './island-motion.svelte';
-
-  const SWIPE_THRESHOLD = 44;
-  const TAP_SLOP = 16;
+  import { previewScaleFor } from './island-strip.svelte';
 
   let {
     islandId,
@@ -34,6 +29,8 @@
     pageRenderVisible = false,
     editorPreview = false,
     pinned = false,
+    visibleCols,
+    visibleRows,
     hostPageId,
   }: {
     islandId: string;
@@ -45,6 +42,10 @@
     pageRenderVisible?: boolean;
     editorPreview?: boolean;
     pinned?: boolean;
+    /** Optional visible column cap (left/right pinned islands); overflow scrolls along X. */
+    visibleCols?: number;
+    /** Optional visible row cap (top/bottom pinned islands); overflow scrolls along Y. */
+    visibleRows?: number;
     /** Page containing this island (for cycle prevention). */
     hostPageId?: string;
   } = $props();
@@ -61,10 +62,6 @@
   let localTabId = $state<string>();
   let bodyWidth = $state(0);
   let bodyHeight = $state(0);
-  let tabListEl = $state<HTMLElement>();
-  let indicator = $state<{ x: number; w: number; ready: boolean }>({ x: 0, w: 0, ready: false });
-  let headerSwipeStart: { pointerId: number; x: number; y: number } | null = null;
-  let tapStart: { pointerId: number; tabId: string; x: number; y: number } | null = null;
 
   const panelNodes = new Map<string, HTMLElement>();
 
@@ -124,6 +121,8 @@
     });
   });
 
+  onDestroy(() => motion.destroy());
+
   const trimmedTitle = $derived(title?.trim() ?? '');
   const showTabs = $derived(tabs.length > 1);
   // Avoid repeating the active tab's name in the title when the tab switcher already shows it.
@@ -135,38 +134,6 @@
   const ariaLabel = $derived(
     trimmedTitle || (activeTab ? tabDisplayLabel(activeTab, settings.deck.pages) : 'Island'),
   );
-
-  function measureIndicator() {
-    const list = tabListEl;
-    const id = activeId;
-    if (!list || !id) {
-      indicator = { x: 0, w: 0, ready: false };
-      return;
-    }
-    const button = list.querySelector<HTMLElement>(`[data-island-tab="${CSS.escape(id)}"]`);
-    if (!button) {
-      indicator = { x: 0, w: 0, ready: false };
-      return;
-    }
-    indicator = { x: button.offsetLeft, w: button.offsetWidth, ready: true };
-  }
-
-  $effect(() => {
-    void [activeId, tabs.length, bodyWidth, $runtimeView.variables.revision];
-    void tick().then(measureIndicator);
-  });
-
-  $effect(() => {
-    const list = tabListEl;
-    if (!list) {
-      return;
-    }
-    const observer = new ResizeObserver(measureIndicator);
-    observer.observe(list);
-    return () => observer.disconnect();
-  });
-
-  onDestroy(() => motion.destroy());
 
   function selectTab(tabId: string) {
     if (activeId === tabId) {
@@ -180,68 +147,6 @@
       console.warn('island tab change', error);
     });
   }
-
-  function tabPointerDown(event: PointerEvent, tabId: string) {
-    if (event.button !== 0) {
-      return;
-    }
-    event.stopPropagation();
-    tapStart = { pointerId: event.pointerId, tabId, x: event.clientX, y: event.clientY };
-  }
-
-  function tabPointerUp(event: PointerEvent, tabId: string) {
-    if (!tapStart || tapStart.pointerId !== event.pointerId || tapStart.tabId !== tabId) {
-      return;
-    }
-    const dx = event.clientX - tapStart.x;
-    const dy = event.clientY - tapStart.y;
-    tapStart = null;
-    event.stopPropagation();
-    if (Math.hypot(dx, dy) <= TAP_SLOP) {
-      selectTab(tabId);
-    }
-  }
-
-  function tabClick(event: MouseEvent, tabId: string) {
-    if (event.detail === 0 || tapStart === null) {
-      selectTab(tabId);
-    }
-  }
-
-  function headerPointerDown(event: PointerEvent) {
-    if (event.button !== 0 || tabs.length <= 1) {
-      return;
-    }
-    if (event.target instanceof Element && event.target.closest('button')) {
-      return;
-    }
-    headerSwipeStart = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-  }
-
-  function headerPointerUp(event: PointerEvent) {
-    if (!headerSwipeStart || headerSwipeStart.pointerId !== event.pointerId) {
-      return;
-    }
-    const dx = event.clientX - headerSwipeStart.x;
-    const dy = event.clientY - headerSwipeStart.y;
-    headerSwipeStart = null;
-    if (Math.abs(dx) >= SWIPE_THRESHOLD && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      const next = stepIslandTab(tabs, activeId, dx < 0 ? 'next' : 'prev');
-      if (next) {
-        selectTab(next.id);
-      }
-    }
-  }
-
-  function headerPointerCancel() {
-    headerSwipeStart = null;
-    tapStart = null;
-  }
-
-  function tabBadge(tab: IslandTab) {
-    const page = settings.deck.pages.find((entry) => entry.id === tab.pageId);
-    return resolveTabStatus(tab, page, settings.controls, $runtimeView.variables);
-  }
 </script>
 
 <div
@@ -253,88 +158,15 @@
     : 'flex-col'}"
 >
   {#if showHeader}
-    <div
-      role="presentation"
-      data-island-header
-      class="island-header flex shrink-0 items-center gap-2.5 px-3 py-2 {headerBottom
-        ? 'border-t'
-        : 'border-b'}"
-      onpointerdown={headerPointerDown}
-      onpointerup={headerPointerUp}
-      onpointercancel={headerPointerCancel}
-    >
-      {#if titleText}
-        <span
-          data-island-title
-          class="island-title min-w-0 shrink truncate font-display text-xs font-semibold uppercase tracking-wider"
-        >
-          {titleText}
-        </span>
-      {/if}
-      {#if showTabs}
-        <div
-          bind:this={tabListEl}
-          role="tablist"
-          aria-label={ariaLabel}
-          class="island-tabs relative flex min-w-0 items-center gap-1 overflow-x-auto {titleText
-            ? 'ml-auto'
-            : 'w-full'}"
-        >
-          {#if indicator.ready}
-            <span
-              aria-hidden="true"
-              class="island-pill-indicator"
-              style:width="{indicator.w}px"
-              style:transform="translate3d({indicator.x}px, 0, 0)"
-            ></span>
-          {/if}
-          {#each tabs as tab (tab.id)}
-            {@const selected = activeId === tab.id}
-            {@const badge = tabBadge(tab)}
-            {@const label = tabDisplayLabel(tab, settings.deck.pages)}
-            <button
-              type="button"
-              role="tab"
-              data-island-tab={tab.id}
-              aria-selected={selected}
-              class="island-tab relative z-10 flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors"
-              class:flex-1={!titleText && tabs.length <= 4}
-              class:island-tab-active={selected}
-              onpointerdown={(event) => tabPointerDown(event, tab.id)}
-              onpointerup={(event) => tabPointerUp(event, tab.id)}
-              onpointercancel={() => (tapStart = null)}
-              onclick={(event) => tabClick(event, tab.id)}
-            >
-              {#if tab.icon}
-                <Icon
-                  name={tab.icon}
-                  size={14}
-                  fallback=""
-                />
-              {/if}
-              <span class="max-w-32 truncate">{label}</span>
-              {#if badge}
-                {#if badge.text}
-                  <Badge
-                    data-island-badge
-                    variant="outline"
-                    class="h-[18px] max-w-20 shrink-0 truncate px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground"
-                  >
-                    {badge.text}
-                  </Badge>
-                {:else}
-                  <span
-                    data-island-badge
-                    aria-hidden="true"
-                    class="size-1.5 shrink-0 rounded-full bg-foreground/65"
-                  ></span>
-                {/if}
-              {/if}
-            </button>
-          {/each}
-        </div>
-      {/if}
-    </div>
+    <IslandHeader
+      {tabs}
+      {activeId}
+      {titleText}
+      {ariaLabel}
+      bottom={headerBottom}
+      {bodyWidth}
+      onselect={selectTab}
+    />
   {/if}
 
   <div
@@ -351,31 +183,86 @@
         {@const isShown = isActive || isLeaving}
         {@const page = tabTargetPage(tab, settings.deck.pages, hostAncestry)}
         {@const layout = page ? cropPageLayout(page) : undefined}
+        {@const fitCols = layout
+          ? visibleCols
+            ? Math.min(layout.cols, visibleCols)
+            : layout.cols
+          : 1}
+        {@const fitRows = layout
+          ? visibleRows
+            ? Math.min(layout.rows, visibleRows)
+            : layout.rows
+          : 1}
+        {@const zoom =
+          editorPreview && layout
+            ? previewScaleFor(bodyWidth, bodyHeight, fitCols, fitRows, layout.gap)
+            : 1}
+        {@const scrollX =
+          !editorPreview && Boolean(layout && visibleCols && layout.cols > visibleCols)}
+        {@const scrollY =
+          !editorPreview && Boolean(layout && visibleRows && layout.rows > visibleRows)}
         <div
           use:registerPanel={tab.id}
           data-island-panel={tab.id}
           data-island-layer={isActive ? 'incoming' : isLeaving ? 'outgoing' : 'hidden'}
           aria-hidden={!isActive}
           inert={!isActive}
-          class="island-panel absolute inset-0 grid place-items-center"
+          class="island-panel absolute inset-0 {scrollX
+            ? 'island-scroll-x overflow-x-auto overflow-y-hidden'
+            : scrollY
+              ? 'island-scroll-y overflow-x-hidden overflow-y-auto'
+              : 'grid place-items-center overflow-hidden'}"
           class:island-panel-hidden={!isShown}
           class:pointer-events-none={!isActive}
           class:island-panel-animating={isShown && motion.leavingId !== null}
         >
           {#if page && layout}
             {#if bodyWidth > 0 && bodyHeight > 0}
-              <DeckGrid
-                {page}
-                {layout}
-                availableWidth={bodyWidth}
-                availableHeight={bodyHeight}
-                fill={true}
-                visible={isActive && parentVisible}
-                pageRenderVisible={isShown && pageRenderVisible && parentVisible}
-                {editorPreview}
-                editing={false}
-                onitemschange={() => false}
-              />
+              {#if zoom > 1}
+                <div
+                  data-island-preview-frame
+                  class="relative overflow-hidden"
+                  style:width="{bodyWidth}px"
+                  style:height="{bodyHeight}px"
+                >
+                  <div
+                    class="origin-top-left"
+                    style:width="{bodyWidth * zoom}px"
+                    style:height="{bodyHeight * zoom}px"
+                    style:transform="scale({1 / zoom})"
+                  >
+                    <DeckGrid
+                      {page}
+                      {layout}
+                      availableWidth={bodyWidth * zoom}
+                      availableHeight={bodyHeight * zoom}
+                      fill={true}
+                      {visibleCols}
+                      {visibleRows}
+                      visible={false}
+                      pageRenderVisible={false}
+                      editorPreview={true}
+                      editing={false}
+                      onitemschange={() => false}
+                    />
+                  </div>
+                </div>
+              {:else}
+                <DeckGrid
+                  {page}
+                  {layout}
+                  availableWidth={bodyWidth}
+                  availableHeight={bodyHeight}
+                  fill={true}
+                  {visibleCols}
+                  {visibleRows}
+                  visible={isActive && parentVisible}
+                  pageRenderVisible={isShown && pageRenderVisible && parentVisible}
+                  {editorPreview}
+                  editing={false}
+                  onitemschange={() => false}
+                />
+              {/if}
             {/if}
           {:else}
             <div class="grid place-items-center text-xs text-muted-foreground">Unavailable</div>
@@ -395,87 +282,23 @@
     border: 1px solid var(--tile-edge, rgb(255 236 220 / 9%));
   }
 
-  .island-header {
-    border-color: var(--border, rgb(255 236 220 / 7%));
-    background: var(--sidebar, #131110);
-  }
-
-  @container (max-width: 320px) {
-    .island-header {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 6px;
-      padding: 8px 10px;
-    }
-
-    .island-tabs {
-      margin-left: 0;
-      width: 100%;
-    }
-
-    .island-tab {
-      padding-inline: 10px;
-      font-size: 12px;
-      gap: 4px;
-    }
-  }
-
-  .island-title {
-    color: var(--muted-foreground, #a39a91);
-  }
-
-  .island-tabs {
-    padding: 2px;
-    border-radius: 999px;
-    background: rgb(255 236 220 / 0.045);
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
-
-  .island-tabs::-webkit-scrollbar {
-    display: none;
-  }
-
-  .island-pill-indicator {
-    position: absolute;
-    top: 2px;
-    bottom: 2px;
-    left: 0;
-    border-radius: 999px;
-    background: var(--card, #24201c);
-    border: 1px solid var(--input, rgb(255 236 220 / 11%));
-    pointer-events: none;
-    transition:
-      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      width 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .island-pill-indicator {
-      transition: none;
-    }
-  }
-
-  .island-tab {
-    border: 0;
-    background: transparent;
-    color: var(--muted-foreground, #a39a91);
-    cursor: pointer;
-    line-height: 1.15;
-    touch-action: manipulation;
-    user-select: none;
-  }
-
-  .island-tab:hover {
-    color: var(--foreground, #f2ece6);
-  }
-
-  .island-tab-active {
-    color: var(--foreground, #f2ece6);
-  }
-
   .island-panel {
     contain: layout style;
+  }
+
+  .island-scroll-x {
+    touch-action: pan-x;
+    scrollbar-width: none;
+  }
+
+  .island-scroll-y {
+    touch-action: pan-y;
+    scrollbar-width: none;
+  }
+
+  .island-scroll-x::-webkit-scrollbar,
+  .island-scroll-y::-webkit-scrollbar {
+    display: none;
   }
 
   .island-panel-animating {

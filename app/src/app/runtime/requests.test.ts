@@ -63,6 +63,11 @@ describe('runtime requests from other windows', () => {
       'persistence that is not a boolean',
       request('setVariablePersistence', { id: 'v', persistent: 'yes' }),
     ],
+    [
+      'formula that is not an object',
+      request('setVariableFormula', { id: 'v', formula: 'broken' }),
+    ],
+    ['formula without an id', request('setVariableFormula', { formula: null })],
     ['delete without an id', request('deleteVariable', { id: 3 })],
   ])('rejects %s without touching the runtime', async (_name, malformed) => {
     const { runtime, touched } = fakeRuntime();

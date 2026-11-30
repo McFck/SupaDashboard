@@ -58,12 +58,14 @@ describe('island options', () => {
     expect(normalizeIslandOptions(undefined)).toEqual({ header: 'auto', tabs: [] });
     expect(
       normalizePinnedIslands([
-        { id: 'left', edge: 'left', size: 4, tabs },
-        { id: 'right', edge: 'right', size: 90, enabled: false, showOnApplets: true },
+        { id: 'left', edge: 'left', size: 1, tabs },
+        { id: 'right', edge: 'right', size: 26, enabled: false, showOnApplets: true },
+        { id: 'bottom', edge: 'bottom', size: 90 },
       ]),
     ).toMatchObject([
-      { id: 'left', edge: 'left', size: 14, enabled: true, tabs },
-      { id: 'right', edge: 'right', size: 50, enabled: false, showOnApplets: true },
+      { id: 'left', edge: 'left', size: 1, enabled: true, tabs },
+      { id: 'right', edge: 'right', size: 2, enabled: false, showOnApplets: true },
+      { id: 'bottom', edge: 'bottom', size: 3, enabled: true },
     ]);
   });
 

@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Template text input with live `{{` variable autocomplete and inline user-variable creation.
+  // Template text input with live `{{` variable autocomplete, inline creation, and rule editing.
   import Braces from '@lucide/svelte/icons/braces';
   import Plus from '@lucide/svelte/icons/plus';
+  import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import { Popover } from 'bits-ui';
   import { tick } from 'svelte';
   import { toast } from 'svelte-sonner';
@@ -10,6 +11,7 @@
   import { runtimeCommands } from '../../../app/runtime/commands';
   import { runtimeView } from '../../../app/runtime/state';
   import { parseAppVariable } from '../../apps/keys';
+  import VariableRulesDialog from '../../automation/editor/VariableRulesDialog.svelte';
 
   let {
     value,
@@ -28,7 +30,12 @@
   let creating = $state(false);
   let newName = $state('');
   let pendingCreate = $state(false);
+  let editingVariableId = $state('');
+  let rulesOpen = $state(false);
   let tokenRange = $state<{ start: number; end: number; query: string } | null>(null);
+  const editingRecord = $derived(
+    editingVariableId ? $runtimeView.variables.records[editingVariableId] : undefined,
+  );
 
   const allVariables = $derived(
     Object.values($runtimeView.variables.records)
@@ -164,14 +171,31 @@
         type: 'createVariable',
         payload: { name, type: 'string', initialValue: '' },
       });
+      const created = Object.values($runtimeView.variables.records).find(
+        (entry) =>
+          entry.definition.owner === 'user' &&
+          entry.definition.name.trim().toLowerCase() === name.toLowerCase(),
+      );
       newName = '';
       creating = false;
       insertToken(name);
+      if (created) {
+        editingVariableId = created.definition.id;
+        rulesOpen = true;
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not create variable');
     } finally {
       pendingCreate = false;
     }
+  }
+
+  function editVariableRules(id: string) {
+    open = false;
+    manualOpen = false;
+    creating = false;
+    editingVariableId = id;
+    rulesOpen = true;
   }
 
   function startCreate() {
@@ -248,26 +272,41 @@
         >
           {#if matches.length}
             {#each matches as entry, index (entry.id)}
-              <button
-                type="button"
-                role="option"
-                aria-selected={index === activeIndex}
-                class="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors {index ===
+              <div
+                class="flex w-full items-center gap-1 rounded-md transition-colors {index ===
                 activeIndex
                   ? 'bg-accent text-accent-foreground'
                   : 'text-popover-foreground hover:bg-accent/60'}"
-                onpointerdown={(event) => event.preventDefault()}
-                onclick={() => insertToken(entry.token)}
               >
-                <span class="min-w-0 truncate font-medium">{entry.name}</span>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={index === activeIndex}
+                  class="flex min-w-0 flex-1 items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs"
+                  onpointerdown={(event) => event.preventDefault()}
+                  onclick={() => insertToken(entry.token)}
+                >
+                  <span class="min-w-0 truncate font-medium">{entry.name}</span>
+                  {#if entry.user}
+                    <span class="shrink-0 font-mono text-[11px] text-muted-foreground">custom</span>
+                  {:else if entry.id !== entry.name}
+                    <span class="shrink-0 font-mono text-[11px] text-muted-foreground"
+                      >{entry.id}</span
+                    >
+                  {/if}
+                </button>
                 {#if entry.user}
-                  <span class="shrink-0 font-mono text-[11px] text-muted-foreground">custom</span>
-                {:else if entry.id !== entry.name}
-                  <span class="shrink-0 font-mono text-[11px] text-muted-foreground"
-                    >{entry.id}</span
+                  <button
+                    type="button"
+                    aria-label={`Edit ${entry.name} rules`}
+                    class="mr-1 grid size-6 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
+                    onpointerdown={(event) => event.preventDefault()}
+                    onclick={() => editVariableRules(entry.id)}
                   >
+                    <SlidersHorizontal class="size-3.5" />
+                  </button>
                 {/if}
-              </button>
+              </div>
             {/each}
           {:else}
             <div class="px-2.5 py-2 text-xs text-muted-foreground">No matching variables</div>
@@ -317,4 +356,9 @@
       </Popover.Content>
     </Popover.Portal>
   </Popover.Root>
+
+  <VariableRulesDialog
+    bind:open={rulesOpen}
+    record={editingRecord}
+  />
 </div>

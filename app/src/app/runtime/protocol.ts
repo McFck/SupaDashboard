@@ -14,6 +14,7 @@ const REQUEST_TYPES = [
   'createVariable',
   'renameVariable',
   'setVariablePersistence',
+  'setVariableFormula',
   'deleteVariable',
   'stop',
   'changePage',

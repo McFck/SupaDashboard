@@ -20,16 +20,16 @@ export function positiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-/** Variables v2 adds optional string options; v1 records retain their existing unrestricted values. */
+/** Variables v3 adds optional conditional formulas on user variables; v1/v2 records remain valid as-is. */
 export function upgradeVariables(input: unknown) {
   if (
     !isRecord(input) ||
-    (input.version !== 1 && input.version !== 2) ||
+    (input.version !== 1 && input.version !== 2 && input.version !== 3) ||
     !Array.isArray(input.records)
   ) {
     return undefined;
   }
-  return { version: 2 as const, records: input.records };
+  return { version: 3 as const, records: input.records };
 }
 
 function savedControls(raw: unknown): (Record<string, unknown> & {

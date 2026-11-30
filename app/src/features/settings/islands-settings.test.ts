@@ -35,7 +35,7 @@ describe('settings v25 islands migration', () => {
         id: 'dock',
         enabled: true,
         edge: 'left',
-        size: 32,
+        size: 2,
         header: 'top',
         showOnApplets: true,
         tabs,

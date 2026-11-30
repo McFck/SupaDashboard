@@ -1,6 +1,7 @@
 <script lang="ts">
   import Search from '@lucide/svelte/icons/search';
   import Plus from '@lucide/svelte/icons/plus';
+  import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import Trash from '@lucide/svelte/icons/trash-2';
   import Pencil from '@lucide/svelte/icons/pencil';
   import { Badge } from '$lib/components/ui/badge';
@@ -14,6 +15,7 @@
   import { parseVariableText, type VariableType, type VariableRecord } from '../variables';
   import { confirm } from '$lib/components/ui/confirmation/confirm.svelte';
   import { runtimeCommands } from '../../../app/runtime/commands';
+  import VariableRulesDialog from './VariableRulesDialog.svelte';
 
   const { requestRuntime } = runtimeCommands;
 
@@ -23,10 +25,13 @@
   let newType = $state<VariableType>('string');
   let newValue = $state('');
   let renamingId = $state('');
+  let rulesId = $state('');
+  let rulesOpen = $state(false);
   let nameDrafts = $state<Record<string, string>>({});
   let valueDrafts = $state<Record<string, string>>({});
   let pending = $state<Record<string, boolean>>({});
   let errors = $state<Record<string, string>>({});
+  const rulesRecord = $derived(rulesId ? $runtimeView.variables.records[rulesId] : undefined);
   const typeOptions = [
     { value: 'boolean', label: 'Boolean' },
     { value: 'integer', label: 'Integer' },
@@ -289,9 +294,10 @@
                 {#if record.definition.available === false}<Badge variant="outline"
                     >Unavailable</Badge
                   >{/if}
+                {#if record.definition.formula}<Badge variant="outline">Conditional</Badge>{/if}
               </div>
             </div>
-            {#if editable}
+            {#if editable && !record.definition.formula}
               <div class="flex min-w-0 gap-2">
                 {#if record.definition.type === 'boolean'}
                   <div class="min-w-0 flex-1">
@@ -327,6 +333,15 @@
             {/if}
             <div class="flex flex-wrap items-center gap-3 lg:justify-end">
               {#if editable}
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={`Rules for ${record.definition.name}`}
+                  onclick={() => {
+                    rulesId = id;
+                    rulesOpen = true;
+                  }}><SlidersHorizontal /></Button
+                >
                 <label class="flex items-center gap-2 text-xs text-muted-foreground"
                   >Persistent
                   <Switch
@@ -365,3 +380,8 @@
       </div>{/if}
   </div>
 </div>
+
+<VariableRulesDialog
+  bind:open={rulesOpen}
+  record={rulesRecord}
+/>

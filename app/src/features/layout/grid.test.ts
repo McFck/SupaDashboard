@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { clampResizeRect, firstFree, fits, fitDeck, previewDrop, type Item } from './grid';
+import {
+  clampResizeRect,
+  firstFree,
+  fits,
+  fitDeck,
+  previewDrop,
+  resolveGridBox,
+  type Item,
+} from './grid';
 
 const grid = { rows: 3, cols: 4 };
 const items: Item[] = [
@@ -351,5 +359,34 @@ describe('deck layout', () => {
         `seed 0x4ca92026 case ${test}`,
       ).toEqual(expected);
     }
+  });
+
+  it('caps visible rows and columns in fill mode so pinned islands scroll instead of squashing', () => {
+    const metrics = fitDeck({ rows: 4, cols: 5, size: 100, gap: 8, sizing: 'auto' }, 400, 120)!;
+    const rowCapped = resolveGridBox(
+      { rows: 4, cols: 5, gap: 8 },
+      metrics,
+      true,
+      400,
+      120,
+      undefined,
+      1,
+    );
+    expect(rowCapped.cellH).toBeCloseTo(104, 1);
+    expect(rowCapped.height).toBeGreaterThan(400);
+    expect(rowCapped.width).toBeCloseTo(400, 1);
+
+    const colCapped = resolveGridBox(
+      { rows: 3, cols: 5, gap: 8 },
+      metrics,
+      true,
+      240,
+      600,
+      2,
+      undefined,
+    );
+    expect(colCapped.cellW).toBeCloseTo(108, 1);
+    expect(colCapped.width).toBeGreaterThan(500);
+    expect(colCapped.height).toBeCloseTo(600, 1);
   });
 });

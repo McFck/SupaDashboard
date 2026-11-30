@@ -1,5 +1,10 @@
 import { freezeDeep, isRecord } from './plain-data';
 import { upgradeVariables } from '../settings/upgrade';
+import {
+  evaluateVariableFormula,
+  isVariableFormula,
+  type VariableFormula,
+} from './variable-formula';
 
 export type VariableType = 'boolean' | 'integer' | 'float' | 'string';
 export type VariableValue = boolean | number | string;
@@ -15,11 +20,13 @@ export type VariableDefinition = {
   /** Closed set of values for string variables. */
   options?: string[];
   aliases?: string[];
+  /** Optional conditional formula for user variables (re-evaluated whenever referenced state changes). */
+  formula?: VariableFormula;
   available?: boolean;
 };
 export type VariableRecord = { definition: VariableDefinition; value: VariableValue };
 export type VariableEnvelope = {
-  version: 2;
+  version: 3;
   records: { definition: Omit<VariableDefinition, 'available'>; value: VariableValue }[];
 };
 export type VariableSnapshot = {
@@ -92,7 +99,10 @@ function isDefinition(value: unknown): value is VariableDefinition {
         new Set(value.options).size === value.options.length)) &&
     (value.aliases === undefined ||
       (Array.isArray(value.aliases) &&
-        value.aliases.every((alias: unknown) => typeof alias === 'string' && !!alias.trim())))
+        value.aliases.every((alias: unknown) => typeof alias === 'string' && !!alias.trim()))) &&
+    (value.formula === undefined ||
+      (value.owner === 'user' &&
+        isVariableFormula(value.formula, value.type as VariableType, value.options)))
   );
 }
 
@@ -120,6 +130,7 @@ export class VariableStore {
   private records = new Map<string, VariableRecord>();
   private revision = 0;
   private listeners = new Set<(snapshot: VariableSnapshot, persistentChanged: boolean) => void>();
+  private stateResolver: (controlId: string) => string | undefined = () => undefined;
 
   constructor(envelope?: unknown) {
     if (envelope === undefined || envelope === null) {
@@ -154,6 +165,20 @@ export class VariableStore {
       } catch {
         this.needsRecovery = true;
       }
+    }
+    this.recomputeValues();
+  }
+
+  setStateResolver(resolver: (controlId: string) => string | undefined) {
+    this.stateResolver = resolver;
+    if (this.recomputeValues()) {
+      this.changed(false);
+    }
+  }
+
+  recompute() {
+    if (this.recomputeValues()) {
+      this.changed(false);
     }
   }
 
@@ -209,8 +234,9 @@ export class VariableStore {
     });
     assertValue(next.definition.type, next.value, next.definition.options);
     this.records.set(next.definition.id, next);
+    this.recomputeValues();
     this.changed(next.definition.persistent || current?.definition.persistent === true);
-    return structuredClone(next);
+    return structuredClone(this.records.get(next.definition.id) ?? next);
   }
 
   createUser(input: {
@@ -247,10 +273,30 @@ export class VariableStore {
     return true;
   }
 
+  setFormula(id: string, formula: unknown, actor: string = 'user') {
+    const current = this.mustGet(id);
+    this.assertOwner(current, actor);
+    if (
+      formula !== undefined &&
+      !isVariableFormula(formula, current.definition.type, current.definition.options)
+    ) {
+      throw new Error('Variable formula is invalid');
+    }
+    const { formula: _prev, ...rest } = current.definition;
+    const definition: VariableDefinition = formula
+      ? { ...rest, formula: structuredClone(formula) }
+      : rest;
+    this.records.set(id, { ...current, definition });
+    this.recomputeValues();
+    this.changed(true);
+    return structuredClone(this.records.get(id)!);
+  }
+
   remove(id: string, actor: string = 'user') {
     const current = this.mustGet(id);
     this.assertOwner(current, actor);
     this.records.delete(id);
+    this.recomputeValues();
     this.changed(current.definition.persistent);
   }
 
@@ -265,6 +311,7 @@ export class VariableStore {
     } else {
       this.records.delete(id);
     }
+    this.recomputeValues();
     this.changed(false);
   }
 
@@ -274,13 +321,14 @@ export class VariableStore {
     assertValue(current.definition.type, value, current.definition.options);
     if (current.value === value) return false;
     this.records.set(id, { ...current, value });
+    this.recomputeValues();
     this.changed(current.definition.persistent);
     return true;
   }
 
   serializePersistent(): VariableEnvelope {
     return {
-      version: 2,
+      version: 3,
       records: [...this.records.values()]
         .filter((record) => record.definition.persistent)
         .map((record) => {
@@ -290,6 +338,64 @@ export class VariableStore {
     };
   }
 
+  private lookupRecord(key: string, excludeId: string): VariableRecord | undefined {
+    const direct = this.records.get(key);
+    if (direct && direct.definition.id !== excludeId) {
+      return direct;
+    }
+    const lowered = key.trim().toLocaleLowerCase();
+    if (!lowered) {
+      return undefined;
+    }
+    for (const record of this.records.values()) {
+      if (record.definition.id === excludeId) {
+        continue;
+      }
+      if (
+        [record.definition.name, ...(record.definition.aliases ?? [])].some(
+          (alias) => alias.trim().toLocaleLowerCase() === lowered,
+        )
+      ) {
+        return record;
+      }
+    }
+    return undefined;
+  }
+
+  private recomputeValues(): boolean {
+    let anyChanged = false;
+    for (let pass = 0; pass < 4; pass++) {
+      let passChanged = false;
+      for (const [id, record] of this.records) {
+        const formula = record.definition.formula;
+        if (!formula) {
+          continue;
+        }
+        const nextValue = evaluateVariableFormula(
+          id,
+          record.definition.type,
+          formula,
+          {
+            getVariable: (refId) => (refId === id ? undefined : this.records.get(refId)?.value),
+            findVariable: (name) => this.lookupRecord(name, id)?.value,
+            getState: (controlId) => this.stateResolver(controlId),
+          },
+          (key) => this.lookupRecord(key, id),
+          record.definition.options,
+        );
+        if (nextValue !== record.value) {
+          this.records.set(id, { ...record, value: nextValue });
+          anyChanged = true;
+          passChanged = true;
+        }
+      }
+      if (!passChanged) {
+        break;
+      }
+    }
+    return anyChanged;
+  }
+
   private normalizeRecord(record: VariableRecord): VariableRecord {
     return {
       definition: {
@@ -297,6 +403,7 @@ export class VariableStore {
         name: normalizeName(record.definition.name),
         options: record.definition.options?.slice(),
         aliases: record.definition.aliases?.map(normalizeName),
+        formula: record.definition.formula ? structuredClone(record.definition.formula) : undefined,
       },
       value: record.value,
     };

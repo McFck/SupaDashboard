@@ -76,6 +76,16 @@ export async function handleRuntimeRequest(runtime: RuntimeSession, request: Run
       runtime.variables.setPersistent(payload.id, payload.persistent);
       return snapshot();
 
+    case 'setVariableFormula':
+      if (
+        typeof payload.id !== 'string' ||
+        (payload.formula !== undefined && payload.formula !== null && !isRecord(payload.formula))
+      ) {
+        throw new Error('Invalid variable request');
+      }
+      runtime.variables.setFormula(payload.id, payload.formula ?? undefined);
+      return snapshot();
+
     case 'deleteVariable':
       if (typeof payload.id !== 'string') {
         throw new Error('Invalid variable request');

@@ -32,7 +32,7 @@ describe('typed variables', () => {
     const original = structuredClone(input);
     const variables = new VariableStore(input);
     expect(variables.needsRecovery).toBe(false);
-    expect(variables.serializePersistent()).toEqual({ ...input, version: 2 });
+    expect(variables.serializePersistent()).toEqual({ ...input, version: 3 });
     expect(input).toEqual(original);
   });
   it('rejects enum values and malformed options at definition, write, persistence and mirror boundaries', () => {
@@ -181,5 +181,80 @@ describe('typed variables', () => {
     const restored = new VariableStore(saved);
     expect(restored.getValue('plugin.value')).toBe(0.5);
     expect(restored.get('plugin.value')?.definition.available).toBe(false);
+  });
+
+  it('evaluates, recomputes, validates, and persists conditional formulas on user variables', () => {
+    const store = new VariableStore();
+    store.createUser({ id: 'live', name: 'Live', type: 'boolean', initialValue: false });
+    store.createUser({ id: 'members', name: 'Members', type: 'integer', initialValue: 3 });
+    store.createUser({ id: 'badge', name: 'Badge', type: 'string', initialValue: '' });
+
+    store.setFormula('badge', {
+      rules: [
+        {
+          id: 'r1',
+          when: {
+            kind: 'compare',
+            left: { kind: 'variable', id: 'live' },
+            op: 'eq',
+            right: { kind: 'literal', value: true },
+          },
+          value: 'ON AIR',
+        },
+        {
+          id: 'r2',
+          when: {
+            kind: 'compare',
+            left: { kind: 'variable', id: 'members' },
+            op: 'gt',
+            right: { kind: 'literal', value: 9 },
+          },
+          value: 'Crowded',
+        },
+        {
+          id: 'r3',
+          when: {
+            kind: 'compare',
+            left: { kind: 'variable', id: 'members' },
+            op: 'gt',
+            right: { kind: 'literal', value: 0 },
+          },
+          value: '{{Members}} in voice',
+        },
+      ],
+      fallback: 'Idle',
+    });
+
+    expect(store.getValue('badge')).toBe('3 in voice');
+    store.set('members', 12);
+    expect(store.getValue('badge')).toBe('Crowded');
+    store.set('live', true);
+    expect(store.getValue('badge')).toBe('ON AIR');
+    store.set('live', false);
+    store.set('members', 0);
+    expect(store.getValue('badge')).toBe('Idle');
+
+    // Persistence round-trip preserves formula and recomputes on reload.
+    const restored = new VariableStore(store.serializePersistent());
+    expect(restored.needsRecovery).toBe(false);
+    expect(validVariableSnapshot(restored.snapshot())).toBe(true);
+    restored.set('live', true);
+    expect(restored.getValue('badge')).toBe('ON AIR');
+
+    // Rejects mismatched output types and malformed conditions.
+    expect(() => store.setFormula('badge', { rules: [], fallback: 42 })).toThrow(
+      'formula is invalid',
+    );
+    expect(() =>
+      store.setFormula('badge', {
+        rules: [{ id: 'bad', when: { kind: 'expression', source: '(((' }, value: 'x' }],
+        fallback: '',
+      }),
+    ).toThrow('formula is invalid');
+
+    // Clearing formula restores manual writes.
+    store.setFormula('badge', undefined);
+    store.set('badge', 'Manual');
+    expect(store.getValue('badge')).toBe('Manual');
   });
 });

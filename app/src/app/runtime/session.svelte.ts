@@ -143,6 +143,7 @@ export class RuntimeSession {
       findVariable: (name) => this.variables.findByName(name)?.value,
       getState: (id) => this.getState(id),
     };
+    this.variables.setStateResolver((id) => this.getState(id));
     this.predicateEnv = env;
     this.runner = new ScenarioRunner({
       ...env,
@@ -313,6 +314,7 @@ export class RuntimeSession {
     const index = stateIndex(control, settings.variants[controlId] ?? 0, stateId);
     if (index < 0) throw new Error('Button state is unavailable');
     settings.variants[controlId] = index;
+    this.variables.recompute();
   }
 
   contentCommand(controlId: string, command: 'next' | 'prev' | 'goto' | 'reload', index?: number) {

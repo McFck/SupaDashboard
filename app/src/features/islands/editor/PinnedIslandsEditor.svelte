@@ -5,7 +5,6 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
-  import { Slider } from '$lib/components/ui/slider';
   import { Switch } from '$lib/components/ui/switch';
   import * as ToggleGroup from '$lib/components/ui/toggle-group';
   import Row from '../../../panel/ui/Row.svelte';
@@ -17,7 +16,7 @@
     removePinnedIsland,
     updatePinnedIsland,
   } from '../commands';
-  import { PINNED_SIZE, type IslandEdge } from '../model';
+  import { type IslandEdge } from '../model';
   import IslandTabsDialog from './IslandTabsDialog.svelte';
 
   const EDGES: { value: IslandEdge; label: string }[] = [
@@ -110,28 +109,37 @@
           onchange={(edge) => setEdge(island.id, edge)}
         />
       </Row>
-      <Row label="Size">
-        <div class="flex w-44 items-center gap-3">
-          <Slider
-            type="single"
-            class="min-w-0 flex-1"
-            aria-label="Size"
-            value={island.size}
-            min={PINNED_SIZE.min}
-            max={PINNED_SIZE.max}
-            step={1}
-            onValueChange={(size) =>
+      <Row label={island.edge === 'left' || island.edge === 'right' ? 'Columns' : 'Rows'}>
+        <ToggleGroup.Root
+          type="single"
+          variant="outline"
+          class="w-44"
+          aria-label={island.edge === 'left' || island.edge === 'right' ? 'Columns' : 'Rows'}
+          value={String(island.size)}
+          onValueChange={(value) => {
+            const parsed = Number(value);
+            if (parsed >= 1 && parsed <= 3) {
               updatePinnedIsland(
                 island.id,
-                (current) => ({ ...current, size }),
+                (current) => ({ ...current, size: parsed }),
                 'Pinned island size',
-                true,
-              )}
-          />
-          <span class="w-10 text-right text-sm tabular-nums text-muted-foreground"
-            >{island.size}%</span
+              );
+            }
+          }}
+        >
+          <ToggleGroup.Item
+            value="1"
+            class="flex-1">1</ToggleGroup.Item
           >
-        </div>
+          <ToggleGroup.Item
+            value="2"
+            class="flex-1">2</ToggleGroup.Item
+          >
+          <ToggleGroup.Item
+            value="3"
+            class="flex-1">3</ToggleGroup.Item
+          >
+        </ToggleGroup.Root>
       </Row>
       <Row label="Header">
         <ToggleGroup.Root
