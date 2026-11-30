@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Renders a tabbed mini-page island (shared by on-page island tiles and docked pinned islands).
+  // Renders a tabbed mini-page island with persistent mounted tab panels (no remount or state reset on switch).
   import { onDestroy, tick, untrack } from 'svelte';
+  import { Badge } from '$lib/components/ui/badge';
   import { runtimeCommands } from '../../../app/runtime/commands';
   import { runtimeView } from '../../../app/runtime/state';
   import { settings } from '../../settings/state.svelte';
@@ -22,13 +23,6 @@
 
   const SWIPE_THRESHOLD = 44;
   const TAP_SLOP = 16;
-
-  type TabFrame = {
-    key: string;
-    index: number;
-    tab: IslandTab | undefined;
-    page: Page | undefined;
-  };
 
   let {
     islandId,
@@ -67,32 +61,44 @@
   let localTabId = $state<string>();
   let bodyWidth = $state(0);
   let bodyHeight = $state(0);
-  let incomingLayer = $state<HTMLElement>();
-  let outgoingLayer = $state<HTMLElement>();
   let tabListEl = $state<HTMLElement>();
   let indicator = $state<{ x: number; w: number; ready: boolean }>({ x: 0, w: 0, ready: false });
   let headerSwipeStart: { pointerId: number; x: number; y: number } | null = null;
   let tapStart: { pointerId: number; tabId: string; x: number; y: number } | null = null;
 
+  const panelNodes = new Map<string, HTMLElement>();
+
+  function registerPanel(node: HTMLElement, tabId: string) {
+    panelNodes.set(tabId, node);
+    return {
+      destroy() {
+        if (panelNodes.get(tabId) === node) {
+          panelNodes.delete(tabId);
+        }
+      },
+    };
+  }
+
   const runtimeTabId = $derived($runtimeView.islandTabs?.[islandId]);
   const activeTab = $derived(
     resolveActiveTab(tabs, editorPreview ? (localTabId ?? runtimeTabId) : runtimeTabId),
   );
+  const activeId = $derived(activeTab?.id);
   const activeIndex = $derived(
-    activeTab
+    activeId
       ? Math.max(
           0,
-          tabs.findIndex((entry) => entry.id === activeTab.id),
+          tabs.findIndex((entry) => entry.id === activeId),
         )
       : 0,
   );
-  const targetPage = $derived(
-    activeTab ? tabTargetPage(activeTab, settings.deck.pages, hostAncestry) : undefined,
-  );
   const childAncestry = $derived.by(() => {
     const set = new Set(hostAncestry);
-    if (targetPage) {
-      set.add(targetPage.id);
+    for (const tab of tabs) {
+      const page = tabTargetPage(tab, settings.deck.pages, hostAncestry);
+      if (page) {
+        set.add(page.id);
+      }
     }
     return set;
   });
@@ -112,27 +118,22 @@
     };
   }
 
-  const currentFrame = $derived<TabFrame>({
-    key: activeTab ? `${activeTab.id}:${targetPage?.id ?? ''}` : 'empty',
-    index: activeIndex,
-    tab: activeTab,
-    page: targetPage,
-  });
-
-  let shownFrame: TabFrame | undefined;
-  const motion = new IslandMotion<TabFrame>({
-    incoming: () => incomingLayer,
-    outgoing: () => outgoingLayer,
+  let shownTab: { id: string; index: number } | undefined;
+  const motion = new IslandMotion({
+    panel: (id) => panelNodes.get(id),
     transition: () => transition,
     width: () => bodyWidth,
   });
 
   $effect(() => {
-    const next = currentFrame;
+    const id = activeId;
+    const index = activeIndex;
     untrack(() => {
-      const direction: 1 | -1 = shownFrame && next.index < shownFrame.index ? -1 : 1;
-      void motion.show(shownFrame, next, direction);
-      shownFrame = next;
+      if (id && shownTab && shownTab.id !== id) {
+        const direction: 1 | -1 = index < shownTab.index ? -1 : 1;
+        void motion.transition(shownTab.id, id, direction);
+      }
+      shownTab = id ? { id, index } : undefined;
     });
   });
 
@@ -150,7 +151,7 @@
 
   function measureIndicator() {
     const list = tabListEl;
-    const id = activeTab?.id;
+    const id = activeId;
     if (!list || !id) {
       indicator = { x: 0, w: 0, ready: false };
       return;
@@ -164,7 +165,7 @@
   }
 
   $effect(() => {
-    void [activeTab?.id, tabs.length, bodyWidth, $runtimeView.variables.revision];
+    void [activeId, tabs.length, bodyWidth, $runtimeView.variables.revision];
     void tick().then(measureIndicator);
   });
 
@@ -181,7 +182,7 @@
   onDestroy(() => motion.destroy());
 
   function selectTab(tabId: string) {
-    if (activeTab?.id === tabId) {
+    if (activeId === tabId) {
       return;
     }
     if (editorPreview) {
@@ -215,7 +216,6 @@
   }
 
   function tabClick(event: MouseEvent, tabId: string) {
-    // Pointer taps already switched on pointerup; keep click for keyboard and programmatic clicks.
     if (event.detail === 0 || tapStart === null) {
       selectTab(tabId);
     }
@@ -239,7 +239,7 @@
     const dy = event.clientY - headerSwipeStart.y;
     headerSwipeStart = null;
     if (Math.abs(dx) >= SWIPE_THRESHOLD && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      const next = stepIslandTab(tabs, activeTab?.id, dx < 0 ? 'next' : 'prev');
+      const next = stepIslandTab(tabs, activeId, dx < 0 ? 'next' : 'prev');
       if (next) {
         selectTab(next.id);
       }
@@ -256,29 +256,6 @@
     return resolveTabStatus(tab, page, settings.controls, $runtimeView.variables);
   }
 </script>
-
-{#snippet tabBody(frame: TabFrame, interactive: boolean)}
-  {@const layout = compactLayoutOf(frame.page)}
-  {#if frame.page && layout}
-    {#if bodyWidth > 0 && bodyHeight > 0}
-      <DeckGrid
-        page={frame.page}
-        {layout}
-        availableWidth={bodyWidth}
-        availableHeight={bodyHeight}
-        visible={interactive && parentVisible}
-        pageRenderVisible={interactive && pageRenderVisible && parentVisible}
-        editorPreview={editorPreview || !interactive}
-        editing={false}
-        onitemschange={() => false}
-      />
-    {/if}
-  {:else if frame.tab}
-    <div class="grid place-items-center text-xs text-muted-foreground">Unavailable</div>
-  {:else}
-    <div class="grid place-items-center text-xs text-muted-foreground">No tabs</div>
-  {/if}
-{/snippet}
 
 <div
   data-dashboard-tile
@@ -302,7 +279,7 @@
       {#if titleText}
         <span
           data-island-title
-          class="island-title min-w-0 shrink truncate text-xs font-semibold uppercase tracking-wider"
+          class="island-title min-w-0 shrink truncate font-display text-xs font-semibold uppercase tracking-wider"
         >
           {titleText}
         </span>
@@ -325,7 +302,7 @@
             ></span>
           {/if}
           {#each tabs as tab (tab.id)}
-            {@const selected = activeTab?.id === tab.id}
+            {@const selected = activeId === tab.id}
             {@const badge = tabBadge(tab)}
             {@const label = tabDisplayLabel(tab, settings.deck.pages)}
             <button
@@ -350,15 +327,21 @@
               {/if}
               <span class="max-w-32 truncate">{label}</span>
               {#if badge}
-                <span
-                  data-island-badge
-                  class="island-badge inline-flex items-center gap-1"
-                >
-                  <span class="island-badge-dot"></span>
-                  {#if badge.text}
-                    <span class="tabular-nums">{badge.text}</span>
-                  {/if}
-                </span>
+                {#if badge.text}
+                  <Badge
+                    data-island-badge
+                    variant="secondary"
+                    class="h-[18px] bg-white/[.08] px-1.5 text-[11px] font-medium tabular-nums text-foreground/85"
+                  >
+                    {badge.text}
+                  </Badge>
+                {:else}
+                  <span
+                    data-island-badge
+                    aria-hidden="true"
+                    class="size-1.5 shrink-0 rounded-full bg-primary"
+                  ></span>
+                {/if}
               {/if}
             </button>
           {/each}
@@ -372,40 +355,61 @@
     bind:clientHeight={bodyHeight}
     class="relative min-h-0 min-w-0 flex-1 overflow-hidden"
   >
-    {#if motion.outgoing}
-      <div
-        bind:this={outgoingLayer}
-        data-island-layer="outgoing"
-        aria-hidden="true"
-        inert
-        class="pointer-events-none absolute inset-0 grid place-items-center"
-      >
-        {@render tabBody(motion.outgoing, false)}
-      </div>
+    {#if tabs.length === 0}
+      <div class="grid h-full w-full place-items-center text-xs text-muted-foreground">No tabs</div>
+    {:else}
+      {#each tabs as tab (tab.id)}
+        {@const isActive = activeId === tab.id}
+        {@const isLeaving = motion.leavingId === tab.id}
+        {@const isShown = isActive || isLeaving}
+        {@const page = tabTargetPage(tab, settings.deck.pages, hostAncestry)}
+        {@const layout = compactLayoutOf(page)}
+        <div
+          use:registerPanel={tab.id}
+          data-island-panel={tab.id}
+          data-island-layer={isActive ? 'incoming' : isLeaving ? 'outgoing' : 'hidden'}
+          aria-hidden={!isActive}
+          inert={!isActive}
+          class="island-panel absolute inset-0 grid place-items-center"
+          class:island-panel-hidden={!isShown}
+          class:pointer-events-none={!isActive}
+          class:island-panel-animating={isShown && motion.leavingId !== null}
+        >
+          {#if page && layout}
+            {#if bodyWidth > 0 && bodyHeight > 0}
+              <DeckGrid
+                {page}
+                {layout}
+                availableWidth={bodyWidth}
+                availableHeight={bodyHeight}
+                visible={isActive && parentVisible}
+                pageRenderVisible={isShown && pageRenderVisible && parentVisible}
+                {editorPreview}
+                editing={false}
+                onitemschange={() => false}
+              />
+            {/if}
+          {:else}
+            <div class="grid place-items-center text-xs text-muted-foreground">Unavailable</div>
+          {/if}
+        </div>
+      {/each}
     {/if}
-    <div
-      bind:this={incomingLayer}
-      data-island-layer="incoming"
-      class="absolute inset-0 grid place-items-center"
-    >
-      {@render tabBody(currentFrame, true)}
-    </div>
   </div>
 </div>
 
 <style>
+  /* Opaque Akira surface without backdrop-filter prevents Chromium layer-sampling flashes on nested islands. */
   .island-surface {
     container-type: inline-size;
     border-radius: var(--tile-radius, 20px);
-    background: rgb(16 18 22 / 0.88);
-    border: 1px solid rgb(255 255 255 / 0.09);
-    backdrop-filter: blur(18px);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+    background: var(--background, #171412);
+    border: 1px solid var(--tile-edge, rgb(255 236 220 / 9%));
   }
 
   .island-header {
-    border-color: rgb(255 255 255 / 0.07);
-    background: rgb(255 255 255 / 0.025);
+    border-color: var(--border, rgb(255 236 220 / 7%));
+    background: var(--sidebar, #131110);
   }
 
   @container (max-width: 320px) {
@@ -423,13 +427,13 @@
   }
 
   .island-title {
-    color: rgb(255 255 255 / 0.6);
+    color: var(--muted-foreground, #a39a91);
   }
 
   .island-tabs {
     padding: 2px;
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.045);
+    background: rgb(255 236 220 / 0.045);
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
@@ -444,14 +448,12 @@
     bottom: 2px;
     left: 0;
     border-radius: 999px;
-    background: rgb(255 255 255 / 0.14);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.14),
-      0 1px 3px rgb(0 0 0 / 0.25);
+    background: var(--card, #24201c);
+    border: 1px solid var(--input, rgb(255 236 220 / 11%));
     pointer-events: none;
     transition:
-      transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-      width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      width 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -463,7 +465,7 @@
   .island-tab {
     border: 0;
     background: transparent;
-    color: rgb(255 255 255 / 0.64);
+    color: var(--muted-foreground, #a39a91);
     cursor: pointer;
     line-height: 1.15;
     touch-action: manipulation;
@@ -471,24 +473,24 @@
   }
 
   .island-tab:hover {
-    color: rgb(255 255 255 / 0.9);
+    color: var(--foreground, #f2ece6);
   }
 
   .island-tab-active {
-    color: rgb(255 255 255 / 0.98);
+    color: var(--foreground, #f2ece6);
   }
 
-  .island-badge {
-    font-size: 11px;
-    font-weight: 600;
-    color: rgb(134 239 172 / 0.95);
+  .island-panel {
+    contain: layout style;
   }
 
-  .island-badge-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: #4ade80;
-    box-shadow: 0 0 6px rgb(74 222 128 / 0.7);
+  .island-panel-animating {
+    will-change: transform, opacity;
+  }
+
+  .island-panel-hidden {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
   }
 </style>

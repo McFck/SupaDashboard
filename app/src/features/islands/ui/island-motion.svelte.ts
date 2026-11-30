@@ -1,66 +1,63 @@
-// Compositor-only WAAPI tab transitions for island bodies, with spring slide, fade, scale, and interruption safety.
+// Compositor-only WAAPI transitions operating directly on persistent mounted tab panels (no remount, no state reset).
 import { tick } from 'svelte';
 import { prefersReducedMotion } from 'svelte/motion';
 import { SPRING_SAMPLES } from '$lib/spring';
 import type { IslandTransition } from '../model';
 
-export type IslandMotionHost<T> = {
-  incoming(): HTMLElement | undefined;
-  outgoing(): HTMLElement | undefined;
+export type IslandMotionHost = {
+  panel(tabId: string): HTMLElement | undefined;
   transition(): IslandTransition;
   width(): number;
-  onCleanup?: () => void;
 };
 
-const SLIDE_DURATION = 300;
-const FADE_DURATION = 180;
-const SCALE_DURATION = 220;
+const SLIDE_DURATION = 280;
+const FADE_DURATION = 160;
+const SCALE_DURATION = 200;
 
-export class IslandMotion<T extends { key: string }> {
-  outgoing = $state<T | null>(null);
+export class IslandMotion {
+  leavingId = $state<string | null>(null);
   private animations: Animation[] = [];
   private generation = 0;
 
-  constructor(private readonly host: IslandMotionHost<T>) {}
+  constructor(private readonly host: IslandMotionHost) {}
 
-  async show(previous: T | undefined, next: T, direction: 1 | -1) {
-    if (!previous || previous.key === next.key) {
+  async transition(fromId: string | undefined, toId: string | undefined, direction: 1 | -1) {
+    if (!fromId || !toId || fromId === toId) {
       return;
     }
     this.generation++;
     this.stop();
     const mode = this.host.transition();
     if (mode === 'none' || prefersReducedMotion.current) {
-      this.outgoing = null;
+      this.leavingId = null;
       return;
     }
-    this.outgoing = previous;
+    this.leavingId = fromId;
     const run = this.generation;
     await tick();
     if (run !== this.generation) {
       return;
     }
-    const outEl = this.host.outgoing();
-    const inEl = this.host.incoming();
+    const outEl = this.host.panel(fromId);
+    const inEl = this.host.panel(toId);
     if (!outEl || !inEl) {
-      this.outgoing = null;
+      this.leavingId = null;
       return;
     }
-    const distance = Math.max(48, Math.min(this.host.width() * 0.28, 160));
+    const distance = Math.max(40, Math.min(this.host.width() * 0.24, 140));
     this.animations = this.build(mode, outEl, inEl, direction, distance);
     await Promise.all(this.animations.map((animation) => animation.finished.catch(() => {})));
     if (run !== this.generation) {
       return;
     }
     this.stop();
-    this.outgoing = null;
-    this.host.onCleanup?.();
+    this.leavingId = null;
   }
 
   destroy() {
     this.generation++;
     this.stop();
-    this.outgoing = null;
+    this.leavingId = null;
   }
 
   private stop() {
@@ -81,7 +78,7 @@ export class IslandMotion<T extends { key: string }> {
       const opts: KeyframeAnimationOptions = {
         duration: FADE_DURATION,
         easing: 'cubic-bezier(0.2, 0, 0, 1)',
-        fill: 'both',
+        fill: 'none',
       };
       return [
         outEl.animate([{ opacity: 1 }, { opacity: 0 }], opts),
@@ -92,19 +89,19 @@ export class IslandMotion<T extends { key: string }> {
       const opts: KeyframeAnimationOptions = {
         duration: SCALE_DURATION,
         easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-        fill: 'both',
+        fill: 'none',
       };
       return [
         outEl.animate(
           [
             { opacity: 1, transform: 'scale(1)' },
-            { opacity: 0, transform: 'scale(0.96)' },
+            { opacity: 0, transform: 'scale(0.97)' },
           ],
           opts,
         ),
         inEl.animate(
           [
-            { opacity: 0, transform: 'scale(1.025)' },
+            { opacity: 0, transform: 'scale(1.02)' },
             { opacity: 1, transform: 'scale(1)' },
           ],
           opts,
@@ -113,22 +110,22 @@ export class IslandMotion<T extends { key: string }> {
     }
     const inFrames = SPRING_SAMPLES.map(({ offset, progress }) => ({
       offset,
-      opacity: Math.min(1, offset * 2.4),
+      opacity: Math.min(1, offset * 2.8),
       transform: `translate3d(${direction * distance * (1 - progress)}px, 0, 0)`,
     }));
     const outFrames: Keyframe[] = [
       { opacity: 1, transform: 'translate3d(0, 0, 0)' },
-      { opacity: 0, transform: `translate3d(${-direction * distance * 0.55}px, 0, 0)` },
+      { opacity: 0, transform: `translate3d(${-direction * distance * 0.45}px, 0, 0)` },
     ];
     return [
       outEl.animate(outFrames, {
-        duration: Math.round(SLIDE_DURATION * 0.7),
+        duration: Math.round(SLIDE_DURATION * 0.65),
         easing: 'cubic-bezier(0.25, 0.1, 0.25, 1)',
-        fill: 'both',
+        fill: 'none',
       }),
       inEl.animate(inFrames, {
         duration: SLIDE_DURATION,
-        fill: 'both',
+        fill: 'none',
       }),
     ];
   }

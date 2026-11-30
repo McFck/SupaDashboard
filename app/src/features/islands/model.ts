@@ -22,6 +22,8 @@ export type IslandTab = {
   icon?: string | null;
   /** Optional variable id for the tab's live badge; when absent in 'auto' mode, inferred from the page's bindings. */
   statusVariable?: string;
+  /** Optional custom status template supporting `{{variable}}` bindings. */
+  statusTemplate?: string;
   statusMode?: IslandStatusMode;
 };
 
@@ -81,6 +83,9 @@ function normalizeTab(raw: unknown, usedIds: Set<string>): IslandTab {
   if (raw.statusVariable !== undefined && typeof raw.statusVariable !== 'string') {
     throw new Error('Island tab status variable must be text');
   }
+  if (raw.statusTemplate !== undefined && typeof raw.statusTemplate !== 'string') {
+    throw new Error('Island tab status template must be text');
+  }
   if (
     raw.statusMode !== undefined &&
     !(ISLAND_STATUS_MODES as readonly unknown[]).includes(raw.statusMode)
@@ -89,6 +94,7 @@ function normalizeTab(raw: unknown, usedIds: Set<string>): IslandTab {
   }
   const label = raw.label?.trim();
   const statusVariable = raw.statusVariable?.trim();
+  const statusTemplate = raw.statusTemplate?.trim();
   const statusMode = raw.statusMode as IslandStatusMode | undefined;
   return {
     id: uniqueId(raw.id, usedIds, 'tab'),
@@ -96,6 +102,7 @@ function normalizeTab(raw: unknown, usedIds: Set<string>): IslandTab {
     ...(label ? { label } : {}),
     ...(raw.icon ? { icon: raw.icon } : {}),
     ...(statusVariable ? { statusVariable } : {}),
+    ...(statusTemplate ? { statusTemplate } : {}),
     ...(statusMode && statusMode !== 'auto' ? { statusMode } : {}),
   };
 }

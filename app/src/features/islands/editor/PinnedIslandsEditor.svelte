@@ -1,6 +1,8 @@
 <script lang="ts">
+  import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
   import Plus from '@lucide/svelte/icons/plus';
   import Trash2 from '@lucide/svelte/icons/trash-2';
+  import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import { Slider } from '$lib/components/ui/slider';
@@ -16,7 +18,21 @@
     updatePinnedIsland,
   } from '../commands';
   import { PINNED_SIZE, type IslandEdge } from '../model';
-  import IslandTabsEditor from './IslandTabsEditor.svelte';
+  import IslandTabsDialog from './IslandTabsDialog.svelte';
+
+  const EDGES: { value: IslandEdge; label: string }[] = [
+    { value: 'right', label: 'Right' },
+    { value: 'left', label: 'Left' },
+    { value: 'bottom', label: 'Bottom' },
+    { value: 'top', label: 'Top' },
+  ];
+
+  const TRANSITION_OPTIONS = [
+    { value: 'slide', label: 'Slide' },
+    { value: 'fade', label: 'Fade' },
+    { value: 'scale', label: 'Scale' },
+    { value: 'none', label: 'None' },
+  ];
 
   let {
     oneditpage,
@@ -24,14 +40,17 @@
     oneditpage?: (pageId: string) => void;
   } = $props();
 
+  let dialogOpen = $state(false);
+  let editingIslandId = $state<string>();
+
   const pinned = $derived(settings.deck.pinnedIslands ?? []);
   const availableEdges = $derived(freePinnedEdges(pinned));
-  const edges: { value: IslandEdge; label: string }[] = [
-    { value: 'right', label: 'Right' },
-    { value: 'left', label: 'Left' },
-    { value: 'bottom', label: 'Bottom' },
-    { value: 'top', label: 'Top' },
-  ];
+  const editingIsland = $derived(pinned.find((entry) => entry.id === editingIslandId));
+
+  function openTabs(islandId: string) {
+    editingIslandId = islandId;
+    dialogOpen = true;
+  }
 
   function setEdge(id: string, value: string) {
     if (value === 'right' || value === 'left' || value === 'bottom' || value === 'top') {
@@ -58,8 +77,8 @@
 
 <div class="grid gap-3">
   {#each pinned as island (island.id)}
-    <div class="grid gap-3 rounded-xl border border-border/60 bg-card/50 p-3">
-      <div class="flex min-w-0 items-center gap-2">
+    <div class="grid gap-1 rounded-xl border border-border/60 bg-card/50 p-3">
+      <div class="flex min-w-0 items-center gap-2 pb-1">
         <Switch
           aria-label="Enabled"
           checked={island.enabled}
@@ -71,7 +90,7 @@
             )}
         />
         <span class="min-w-0 flex-1 truncate text-sm font-semibold">
-          {edges.find((edge) => edge.value === island.edge)?.label}
+          {EDGES.find((edge) => edge.value === island.edge)?.label}
         </span>
         <Button
           size="icon-sm"
@@ -82,16 +101,17 @@
       </div>
       <Row label="Edge">
         <Choice
+          class="w-44"
           aria-label="Edge"
           value={island.edge}
-          options={edges.filter(
+          options={EDGES.filter(
             (edge) => edge.value === island.edge || availableEdges.includes(edge.value),
           )}
           onchange={(edge) => setEdge(island.id, edge)}
         />
       </Row>
       <Row label="Size">
-        <div class="flex w-40 items-center gap-3">
+        <div class="flex w-44 items-center gap-3">
           <Slider
             type="single"
             class="min-w-0 flex-1"
@@ -117,7 +137,7 @@
         <ToggleGroup.Root
           type="single"
           variant="outline"
-          class="w-48"
+          class="w-44"
           aria-label="Pinned island header"
           value={island.header}
           onValueChange={(value) => setHeader(island.id, value)}
@@ -137,21 +157,17 @@
         </ToggleGroup.Root>
       </Row>
       <Row label="Transition">
-        <ToggleGroup.Root
-          type="single"
-          variant="outline"
+        <Choice
+          class="w-44"
           aria-label="Pinned island transition"
           value={island.transition ?? 'slide'}
-          onValueChange={(value) => setTransition(island.id, value)}
-        >
-          <ToggleGroup.Item value="slide">Slide</ToggleGroup.Item>
-          <ToggleGroup.Item value="fade">Fade</ToggleGroup.Item>
-          <ToggleGroup.Item value="scale">Scale</ToggleGroup.Item>
-          <ToggleGroup.Item value="none">None</ToggleGroup.Item>
-        </ToggleGroup.Root>
+          options={TRANSITION_OPTIONS}
+          onchange={(value) => setTransition(island.id, value)}
+        />
       </Row>
       <Row label="Title">
         <Input
+          class="w-44"
           aria-label="Pinned island title"
           value={island.title ?? ''}
           oninput={(event) =>
@@ -175,15 +191,19 @@
             )}
         />
       </Row>
-      <IslandTabsEditor
-        tabs={island.tabs}
-        defaultGrid={island.edge === 'left' || island.edge === 'right'
-          ? { rows: 4, cols: 2 }
-          : { rows: 1, cols: 5 }}
-        onchange={(tabs) =>
-          updatePinnedIsland(island.id, (current) => ({ ...current, tabs }), 'Pinned island tabs')}
-        {oneditpage}
-      />
+      <div class="pt-1">
+        <Button
+          variant="secondary"
+          class="w-full justify-between"
+          onclick={() => openTabs(island.id)}
+        >
+          <span class="flex items-center gap-2"><PanelsTopLeft />Tabs</span>
+          <Badge
+            variant="outline"
+            class="tabular-nums">{island.tabs.length}</Badge
+          >
+        </Button>
+      </div>
     </div>
   {/each}
   <Button
@@ -193,3 +213,22 @@
     onclick={() => addPinnedIsland()}><Plus />Pin island</Button
   >
 </div>
+
+{#if editingIsland}
+  <IslandTabsDialog
+    bind:open={dialogOpen}
+    title={editingIsland.title ||
+      `Pinned (${EDGES.find((edge) => edge.value === editingIsland.edge)?.label})`}
+    tabs={editingIsland.tabs}
+    defaultGrid={editingIsland.edge === 'left' || editingIsland.edge === 'right'
+      ? { rows: 4, cols: 2 }
+      : { rows: 1, cols: 5 }}
+    onsave={(tabs) =>
+      updatePinnedIsland(
+        editingIsland.id,
+        (current) => ({ ...current, tabs }),
+        'Pinned island tabs',
+      )}
+    {oneditpage}
+  />
+{/if}

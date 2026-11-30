@@ -11,7 +11,7 @@ import {
   tabTargetPage,
 } from './model';
 import { IslandController } from './island-controller';
-import { inferTabStatusVariable, resolveTabStatus } from './status';
+import { inferTabStatusVariable, renderStatusTemplate, resolveTabStatus } from './status';
 
 const tabs: IslandTab[] = [
   { id: 'first', pageId: 'page-1' },
@@ -184,6 +184,47 @@ describe('tab status', () => {
     expect(inferTabStatusVariable(page, controls)).toBe('status');
     expect(resolveTabStatus(tabs[0], page, controls, variable(true))).toEqual({});
     expect(inferTabStatusVariable(undefined, controls)).toBeUndefined();
+  });
+
+  it('renders custom {{binding}} status templates by variable id or name', () => {
+    expect(
+      normalizeIslandOptions({
+        tabs: [{ id: 't1', pageId: 'page-1', statusTemplate: ' {{status}} online ' }],
+      }),
+    ).toEqual({
+      header: 'auto',
+      tabs: [{ id: 't1', pageId: 'page-1', statusTemplate: '{{status}} online' }],
+    });
+    expect(() =>
+      normalizeIslandOptions({ tabs: [{ id: 't1', pageId: 'page-1', statusTemplate: 123 }] }),
+    ).toThrow(/template/i);
+    expect(renderStatusTemplate('{{status}} online', variable(3))).toBe('3 online');
+    expect(renderStatusTemplate('{{Status}}', variable('Live'))).toBe('Live');
+    expect(renderStatusTemplate('{{missing}}', variable(3))).toBe('');
+    expect(
+      resolveTabStatus(
+        { id: 't', pageId: 'page-1', statusTemplate: '{{status}} in VC' },
+        undefined,
+        [],
+        variable(2),
+      ),
+    ).toEqual({ text: '2 in VC' });
+    expect(
+      resolveTabStatus(
+        { id: 't', pageId: 'page-1', statusTemplate: 'Mic: {{status}}' },
+        undefined,
+        [],
+        variable(false),
+      ),
+    ).toEqual({ text: 'Mic: Off' });
+    expect(
+      resolveTabStatus(
+        { id: 't', pageId: 'page-1', statusTemplate: '{{status}}' },
+        undefined,
+        [],
+        variable(false),
+      ),
+    ).toBeNull();
   });
 });
 
