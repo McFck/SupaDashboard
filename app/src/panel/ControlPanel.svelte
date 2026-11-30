@@ -63,6 +63,11 @@
     }
   }
 
+  function openPlugin(id: string) {
+    navigate('plugins');
+    pluginId = id;
+  }
+
   $effect(promptForPluginPermissions);
 
   $effect(() => {
@@ -127,7 +132,7 @@
       class="relative flex min-h-0 shrink-0 flex-col bg-[var(--canvas-surface)]"
     >
       <div class="flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden overflow-y-auto py-3">
-        <div class="relative grid h-10 shrink-0 grid-cols-[56px_minmax(0,1fr)] items-center">
+        <div class="relative flex h-10 shrink-0 items-center">
           <Hint
             text={visible ? 'Hide dashboard' : 'Show dashboard'}
             side="right"
@@ -141,9 +146,7 @@
                 aria-pressed={!!visible}
                 disabled={visible == null}
                 onclick={toggle}
-                class="ml-2 h-10 w-12 justify-self-start {visible
-                  ? 'text-foreground'
-                  : 'text-muted-foreground'}"
+                class="ml-2 h-10 w-12 {visible ? 'text-foreground' : 'text-muted-foreground'}"
               >
                 {#if visible}<Eye class="size-[17px]" />{:else}<EyeOff class="size-[17px]" />{/if}
               </Button>
@@ -192,7 +195,7 @@
     </nav>
     <main class="relative min-h-0 min-w-0 flex-1 overflow-hidden">
       <div
-        class="absolute bottom-0 left-2 right-0 top-2 min-h-0 min-w-0 overflow-hidden rounded-tl-xl border-t border-l border-border bg-background"
+        class="absolute bottom-0 left-0 right-0 top-2 min-h-0 min-w-0 overflow-hidden rounded-tl-xl border-t border-l border-border bg-background"
       >
         <div
           class="absolute inset-0 min-h-0 min-w-0 {page === 'layout'
@@ -203,10 +206,7 @@
         >
           <LayoutPage
             active={page === 'layout'}
-            onopenplugin={(id) => {
-              pluginId = id;
-              navigate('plugins');
-            }}
+            onopenplugin={openPlugin}
           />
         </div>
         {#if page !== 'layout'}
@@ -216,12 +216,7 @@
             >
               {#if page === 'settings'}<SettingsPage />
               {:else if page === 'plugins'}<PluginsPage bind:selected={pluginId} />
-              {:else}<MarketPage
-                  onopen={(id) => {
-                    pluginId = id;
-                    navigate('plugins');
-                  }}
-                />{/if}
+              {:else}<MarketPage onopen={openPlugin} />{/if}
             </div>
           {/key}
         {/if}

@@ -1,4 +1,4 @@
-export const SIDEBAR_RAIL = 56;
+export const SIDEBAR_RAIL = 64;
 const INSPECTOR_MIN = 320;
 const INSPECTOR_MAX = 640;
 

@@ -2,6 +2,7 @@
   import FileUp from '@lucide/svelte/icons/file-up';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+  import Settings from '@lucide/svelte/icons/settings';
   import { open } from '@tauri-apps/plugin-dialog';
   import { tick } from 'svelte';
   import { toast } from 'svelte-sonner';
@@ -62,15 +63,19 @@
     });
   }
 
-  /** Compiled plugins update with the app; a listed one with another version can update. */
-  function actionOf(entry: CatalogEntry) {
+  function isInstalled(entry: CatalogEntry) {
+    return compiledPlugins.has(entry.id) || nativePlugins.has(entry.id);
+  }
+
+  /** Compiled and dev plugins update outside the market; an older native version can update. */
+  function installAction(entry: CatalogEntry): 'Install' | 'Update' | null {
     const listed = nativePlugins.get(entry.id);
     if (
       compiledPlugins.has(entry.id) ||
       listed?.trust === 'dev' ||
       listed?.version === entry.version
     ) {
-      return 'Open';
+      return null;
     }
     return listed ? 'Update' : 'Install';
   }
@@ -94,21 +99,20 @@
     }
   }
 
-  function run(entry: CatalogEntry) {
-    const action = actionOf(entry);
-    if (action === 'Open') {
-      const listed = nativePlugins.get(entry.id);
-      if (listed?.consent) {
-        void reviewPluginPermissions(listed);
-      } else {
-        onopen(entry.id);
-      }
-      return;
+  function openPlugin(entry: CatalogEntry) {
+    const listed = nativePlugins.get(entry.id);
+    if (listed?.consent) {
+      void reviewPluginPermissions(listed);
+    } else {
+      onopen(entry.id);
     }
+  }
+
+  function installOrUpdate(entry: CatalogEntry, label: 'Install' | 'Update') {
     void installing(async () => {
       await installPlugin(entry.id);
       return entry.id;
-    }, `Could not ${action.toLowerCase()} ${entry.title}`);
+    }, `Could not ${label.toLowerCase()} ${entry.title}`);
   }
 
   function installFile() {
@@ -121,18 +125,9 @@
   }
 </script>
 
-{#snippet action(entry: CatalogEntry, className: string)}
-  {@const label = actionOf(entry)}
-  <Button
-    class={className}
-    size="sm"
-    variant={label === 'Open' ? 'secondary' : 'default'}
-    disabled={label !== 'Open' && busy}
-    onclick={() => run(entry)}>{label}</Button
-  >
-{/snippet}
-
 {#if details}
+  {@const installed = isInstalled(details)}
+  {@const actionLabel = installAction(details)}
   <div
     bind:this={root}
     class={detailMotion}
@@ -141,7 +136,22 @@
       entry={details}
       onback={closeDetails}
     >
-      {@render action(details, '')}
+      <div class="flex shrink-0 items-center gap-2">
+        {#if installed}
+          <Button
+            size="sm"
+            variant="secondary"
+            onclick={() => openPlugin(details)}><Settings />Set up</Button
+          >
+        {/if}
+        {#if actionLabel}
+          <Button
+            size="sm"
+            disabled={busy}
+            onclick={() => installOrUpdate(details, actionLabel)}>{actionLabel}</Button
+          >
+        {/if}
+      </div>
     </MarketDetails>
   </div>
 {:else}
@@ -201,8 +211,10 @@
       {:else}
         <div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,190px),1fr))] gap-3">
           {#each marketCatalogue.entries as entry (entry.id)}
+            {@const installed = isInstalled(entry)}
+            {@const actionLabel = installAction(entry)}
             <article
-              class="flex min-w-0 flex-col items-start gap-3 rounded-xl bg-white/[.03] p-4 transition-colors hover:bg-white/[.05]"
+              class="relative flex min-w-0 flex-col items-start gap-3 rounded-xl bg-white/[.03] p-4 transition-colors hover:bg-white/[.05]"
             >
               <button
                 type="button"
@@ -227,7 +239,30 @@
                   >
                 {/if}
               </button>
-              {@render action(entry, 'mt-auto w-full')}
+              {#if installed}
+                <Hint text="Set up">
+                  {#snippet children(props)}
+                    <Button
+                      {...props}
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Set up ${entry.title}`}
+                      class="absolute top-5.5 right-4 z-10 text-muted-foreground hover:text-foreground"
+                      onclick={() => openPlugin(entry)}
+                    >
+                      <Settings />
+                    </Button>
+                  {/snippet}
+                </Hint>
+              {/if}
+              {#if actionLabel}
+                <Button
+                  class="mt-auto w-full"
+                  size="sm"
+                  disabled={busy}
+                  onclick={() => installOrUpdate(entry, actionLabel)}>{actionLabel}</Button
+                >
+              {/if}
             </article>
           {/each}
         </div>
