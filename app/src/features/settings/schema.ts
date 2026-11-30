@@ -1,6 +1,7 @@
 // Persisted settings shape.
 import type { Predicate } from '../automation/scenario';
 import type { ControlConfig } from '../controls/model';
+import type { PinnedIsland } from '../islands/model';
 import type { DeckSizing, Item } from '../layout/grid';
 
 export type PageAutoSwitch = {
@@ -35,10 +36,10 @@ export type AppletSettingsEntry = {
   perPage?: Record<string, Record<string, unknown>>;
 };
 
-export type Deck = { pages: Page[]; activePage: string };
+export type Deck = { pages: Page[]; activePage: string; pinnedIslands?: PinnedIsland[] };
 
 export type Settings = {
-  version: 24;
+  version: 25;
   display: {
     monitor: string | null;
     monitorLabel: string | null;

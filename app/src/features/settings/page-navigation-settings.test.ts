@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from './defaults';
 import { migrate } from './normalize';
 
-describe('settings v24 page navigation', () => {
+describe('settings v25 page navigation', () => {
   it('preserves hidden sub-page flag and auto-switch rules across migration', () => {
     const saved = structuredClone(DEFAULTS);
     saved.deck.pages[0] = {
@@ -22,7 +22,7 @@ describe('settings v24 page navigation', () => {
     };
 
     const loaded = migrate(saved);
-    expect(loaded.version).toBe(24);
+    expect(loaded.version).toBe(25);
     expect(loaded.deck.pages[0].hidden).toBe(true);
     expect(loaded.deck.pages[0].autoSwitch).toEqual({
       rules: [
@@ -39,7 +39,9 @@ describe('settings v24 page navigation', () => {
 
   it('refuses malformed auto-switch rules instead of silently dropping them', () => {
     for (const bad of ['rules', { rules: 'not-array' }, { rules: [{ kind: 'bogus' }] }]) {
-      const saved = structuredClone(DEFAULTS) as any;
+      const saved = structuredClone(DEFAULTS) as unknown as {
+        deck: { pages: { autoSwitch: unknown }[] };
+      };
       saved.deck.pages[0].autoSwitch = bad;
       expect(() => migrate(saved)).toThrow();
     }

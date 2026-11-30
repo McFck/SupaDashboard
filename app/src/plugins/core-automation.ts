@@ -2,6 +2,7 @@ import type { ActionContext, PluginApi, Param } from '../features/plugins/contra
 import { settings } from '../features/settings/state.svelte';
 import { currentRuntime } from '../app/runtime/session.svelte';
 import { parseVariableText } from '../features/automation/variables';
+import { islandTabsFor, listIslands, tabDisplayLabel } from '../features/islands/model';
 
 const pageParam: Param = {
   key: 'page',
@@ -73,6 +74,49 @@ export function registerCoreAutomation(api: PluginApi) {
         throw new Error('Page is unavailable');
       }
       runtime.changePage(pageId, 'action', context?.eventAncestry);
+    },
+  });
+  api.registerAction({
+    id: 'island.tab',
+    title: 'Switch island tab',
+    params: [
+      {
+        key: 'island',
+        label: 'Island',
+        type: 'select',
+        suggestions: () =>
+          listIslands(settings).map((island) => ({ value: island.id, label: island.name })),
+      },
+      {
+        key: 'tab',
+        label: 'Tab',
+        type: 'select',
+        default: 'next',
+        suggestions: (args) => {
+          const tabs =
+            typeof args?.island === 'string' ? (islandTabsFor(settings, args.island) ?? []) : [];
+          return [
+            { value: 'next', label: 'Next' },
+            { value: 'prev', label: 'Previous' },
+            ...tabs.map((tab) => ({
+              value: tab.id,
+              label: tabDisplayLabel(tab, settings.deck.pages),
+            })),
+          ];
+        },
+      },
+    ],
+    run: (args, context) => {
+      const runtime = pageRuntime(context);
+      const islandId = String(args.island ?? '');
+      const tab = String(args.tab ?? 'next');
+      const ok =
+        tab === 'next' || tab === 'prev'
+          ? runtime.islands.step(islandId, tab)
+          : runtime.islands.select(islandId, tab);
+      if (!ok) {
+        throw new Error('Island tab is unavailable');
+      }
     },
   });
   api.registerAction({

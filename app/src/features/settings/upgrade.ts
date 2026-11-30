@@ -359,6 +359,9 @@ export function upgrade(input: Record<string, unknown>) {
   if (saved.version === 23) {
     saved = { ...saved, version: 24 };
   }
+  if (saved.version === 24) {
+    saved = { ...saved, version: 25 };
+  }
   if (display.monitorLabel != null && typeof display.monitorLabel !== 'string') {
     throw new Error('Monitor label must be text');
   }

@@ -8,6 +8,7 @@
   import { toast } from 'svelte-sonner';
   import { confirm } from '$lib/components/ui/confirmation/confirm.svelte';
   import AppletLayoutEditor from './AppletLayoutEditor.svelte';
+  import PinnedIslands from '../../islands/ui/PinnedIslands.svelte';
   import { MAX_PAGES } from '../pages';
   import * as pageCommands from '../page-commands';
   import ScenarioEditor from '../../automation/editor/ScenarioEditor.svelte';
@@ -53,6 +54,19 @@
   const inspectorWidth = $derived(
     Math.max(0, Math.min(frame.inspectorWidth, layoutWidth - CANVAS_MIN_WIDTH)),
   );
+  const previewPinned = $derived(
+    (settings.deck.pinnedIslands ?? []).filter(
+      (island) =>
+        island.enabled &&
+        island.tabs.length > 0 &&
+        (!editor.page.applet || island.showOnApplets) &&
+        !island.tabs.every((tab) => tab.pageId === editor.page.id),
+    ),
+  );
+  const previewTop = $derived(previewPinned.find((island) => island.edge === 'top'));
+  const previewBottom = $derived(previewPinned.find((island) => island.edge === 'bottom'));
+  const previewLeft = $derived(previewPinned.find((island) => island.edge === 'left'));
+  const previewRight = $derived(previewPinned.find((island) => island.edge === 'right'));
 
   $effect(() => {
     if (!active) {
@@ -224,19 +238,51 @@
           class="canvas-grid"
         ></div>
         <div
-          class="relative grid h-full min-h-0 w-full min-w-0 place-items-center p-6"
+          class="relative flex h-full min-h-0 w-full min-w-0 flex-col p-6"
           class:canvas-enter={active && wasInactive}
         >
-          {#key `${editor.page.id}:${editor.applet.id}`}
-            <AppletLayoutEditor
-              applet={editor.applet}
-              page={editor.page}
-              bind:previewViewId={editor.viewId}
-              selected={editor.selection}
-              onselect={(next, target) => editor.select(next, target)}
-              oncontext={(target, x, y, slot) => menu.openMenu(target, x, y, slot)}
+          {#if previewTop}
+            <PinnedIslands
+              island={previewTop}
+              activePageId={editor.page.id}
+              editorPreview={true}
             />
-          {/key}
+          {/if}
+          <div class="flex min-h-0 min-w-0 flex-1">
+            {#if previewLeft}
+              <PinnedIslands
+                island={previewLeft}
+                activePageId={editor.page.id}
+                editorPreview={true}
+              />
+            {/if}
+            <div class="relative grid min-h-0 min-w-0 flex-1 place-items-center">
+              {#key `${editor.page.id}:${editor.applet.id}`}
+                <AppletLayoutEditor
+                  applet={editor.applet}
+                  page={editor.page}
+                  bind:previewViewId={editor.viewId}
+                  selected={editor.selection}
+                  onselect={(next, target) => editor.select(next, target)}
+                  oncontext={(target, x, y, slot) => menu.openMenu(target, x, y, slot)}
+                />
+              {/key}
+            </div>
+            {#if previewRight}
+              <PinnedIslands
+                island={previewRight}
+                activePageId={editor.page.id}
+                editorPreview={true}
+              />
+            {/if}
+          </div>
+          {#if previewBottom}
+            <PinnedIslands
+              island={previewBottom}
+              activePageId={editor.page.id}
+              editorPreview={true}
+            />
+          {/if}
         </div>
       </div>
     </div>
@@ -251,6 +297,7 @@
           layoutTarget={editor.target}
           onselect={(next, target) => editor.select(next, target)}
           oneditScenario={openScenario}
+          oneditPage={(pageId) => editor.showPage(pageId)}
         />
       {/key}
     </InspectorPane>

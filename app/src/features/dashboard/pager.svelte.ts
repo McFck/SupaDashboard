@@ -44,6 +44,8 @@ type Swipe = {
 
 export type PagerHost = {
   shell(): HTMLElement;
+  /** Viewport whose width defines page slide distance; defaults to `shell()`. */
+  viewport?: () => HTMLElement | undefined;
   pages(): Page[];
   pageId(): string;
   fullscreen(): boolean;
@@ -133,6 +135,10 @@ export class Pager {
     return 'swipe';
   }
 
+  private viewportWidth() {
+    return (this.host.viewport?.() ?? this.host.shell()).getBoundingClientRect().width;
+  }
+
   private begin() {
     const order = this.host.pages().map((candidate) => candidate.id);
     const sourceId = this.host.pageId();
@@ -143,7 +149,7 @@ export class Pager {
       sourceIndex: order.indexOf(sourceId),
       order,
       key: this.currentState(sourceId),
-      width: this.host.shell().getBoundingClientRect().width,
+      width: this.viewportWidth(),
       offset,
       side: 0,
       generation: ++this.generation,
@@ -158,7 +164,7 @@ export class Pager {
 
   private activeFrames(pageId = this.host.pageId()) {
     const order = this.host.pages().map((candidate) => candidate.id);
-    return restingFrames(order, pageId, this.host.shell().getBoundingClientRect().width);
+    return restingFrames(order, pageId, this.viewportWidth());
   }
 
   private paint(dx: number) {

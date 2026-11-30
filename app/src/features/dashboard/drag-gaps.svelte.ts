@@ -5,7 +5,8 @@ import type { Geometry } from '../display/geometry';
 import { INTERACTIVE } from './pager.svelte';
 
 const EXCLUDED = `[data-applet-input], .tile, ${INTERACTIVE}`;
-const CHROME = '.dashboard-page-dots, .dashboard-page-dots button, [data-resize-handle]';
+const CHROME =
+  '.dashboard-page-dots, .dashboard-page-dots button, [data-resize-handle], [data-pinned-island]';
 const OBSERVED_ATTRIBUTES = [
   'data-visible-page',
   'data-applet-input',

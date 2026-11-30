@@ -3,10 +3,11 @@ import { controlById } from '../../features/settings/state.svelte';
 import { captureTrigger } from '../../features/automation/capture';
 import type { RunResult, TriggerPacket } from '../../features/automation/scenario-runner';
 import { newId, type Trigger } from '../../features/automation/scenario';
-import type { PageChangePayload, RemotePageChangeReason } from './protocol';
+import type { IslandTabPayload, PageChangePayload, RemotePageChangeReason } from './protocol';
 import { runtimeView, type RuntimeSnapshot } from './state';
 import { requestRuntime } from './client';
-import { controlStateId, currentRuntime } from './session.svelte';
+import { controlStateId } from './control-helpers';
+import { currentRuntime } from './session.svelte';
 
 export async function requestPageChange(change: { page: string }, reason: RemotePageChangeReason) {
   const runtime = currentRuntime();
@@ -14,6 +15,14 @@ export async function requestPageChange(change: { page: string }, reason: Remote
   const payload: PageChangePayload = { page: change.page, reason };
   const snapshot = (await requestRuntime({ type: 'changePage', payload })) as RuntimeSnapshot;
   return !!snapshot && snapshot.activePage === change.page;
+}
+
+export async function requestIslandTab(islandId: string, tabId: string) {
+  const runtime = currentRuntime();
+  if (runtime?.isOwner) return runtime.islands.select(islandId, tabId);
+  const payload: IslandTabPayload = { islandId, tabId };
+  const snapshot = (await requestRuntime({ type: 'selectIslandTab', payload })) as RuntimeSnapshot;
+  return !!snapshot && snapshot.islandTabs?.[islandId] === tabId;
 }
 
 export async function dispatchRuntimeTrigger(controlId: string, itemId: string, trigger: Trigger) {
@@ -111,6 +120,7 @@ export const runtimeCommands = {
   dispatchRuntimePacket,
   dispatchRuntimeTrigger,
   requestPageChange,
+  requestIslandTab,
   simulateRuntimeEvent,
   stopRuntimeControl,
   requestRuntime,

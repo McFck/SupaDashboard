@@ -15,6 +15,7 @@
   import MediaEditor from '../../controls/editor/MediaEditor.svelte';
   import NowPlayingEditor from '../../controls/editor/NowPlayingEditor.svelte';
   import WebEditor from '../../controls/editor/WebEditor.svelte';
+  import IslandEditor from '../../islands/editor/IslandEditor.svelte';
   import type { Item, Selection } from '../grid';
   import { effectiveSize, layoutFor, type LayoutTarget } from '../applet-layouts';
   import { settings } from '../../settings/state.svelte';
@@ -43,12 +44,14 @@
     layoutTarget,
     onselect,
     oneditScenario,
+    oneditPage,
   }: {
     control: ControlConfig;
     item: Item;
     layoutTarget: LayoutTarget;
     onselect: (selection: Selection, target?: LayoutTarget) => void;
     oneditScenario: (controlId: string, itemId: string, trigger?: Trigger) => void;
+    oneditPage?: (pageId: string) => void;
   } = $props();
 
   const title = $derived(controlTypes.get(control.type)?.title ?? control.type);
@@ -222,6 +225,12 @@
   {:else if control.type === 'web'}
     <WebEditor {control} />
     {@render scenarioSection()}
+  {:else if control.type === 'island'}
+    <IslandEditor
+      {control}
+      currentPageId={layoutTarget.pageId}
+      oneditpage={oneditPage}
+    />
   {:else}
     {@const def = controlTypes.get(control.type)}
     {#if !def?.triggers}

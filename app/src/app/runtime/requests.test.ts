@@ -1,8 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
-import { writable } from 'svelte/store';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { get, writable } from 'svelte/store';
+import { settings } from '../../features/settings/state.svelte';
 import { handleRuntimeRequest } from './requests';
-import type { RuntimeSession } from './session.svelte';
+import { RuntimeSession } from './session.svelte';
 import type { RuntimeRequest } from './protocol';
+import { validMessage, validSnapshot } from './protocol';
+import { EMPTY } from './state';
 
 function fakeRuntime() {
   const variables = {
@@ -28,6 +31,14 @@ function fakeRuntime() {
 }
 
 const request = (type: string, payload?: unknown) => ({ type, payload }) as RuntimeRequest;
+const priorSettings = structuredClone(settings);
+let owner: RuntimeSession | undefined;
+
+afterEach(async () => {
+  await owner?.dispose();
+  owner = undefined;
+  Object.assign(settings, structuredClone(priorSettings));
+});
 
 describe('runtime requests from other windows', () => {
   it.each([
@@ -83,5 +94,97 @@ describe('runtime requests from other windows', () => {
       handleRuntimeRequest(runtime, request('simulate', { controlId: 'a' })),
     ).resolves.toEqual({ status: 'started' });
     expect(runtime.dispatchTrigger).toHaveBeenCalledWith('a', '', 'press');
+  });
+
+  it('selects a valid island tab and returns the updated owner snapshot', async () => {
+    settings.deck.pages.push({
+      ...structuredClone(settings.deck.pages[0]),
+      id: 'page-2',
+      name: 'Page 2',
+      items: [],
+    });
+    settings.deck.pinnedIslands = [
+      {
+        id: 'dock',
+        enabled: true,
+        edge: 'left',
+        size: 26,
+        header: 'auto',
+        showOnApplets: false,
+        tabs: [
+          { id: 'home', pageId: 'page-1' },
+          { id: 'other', pageId: 'page-2' },
+        ],
+      },
+    ];
+    owner = new RuntimeSession();
+
+    const result = await handleRuntimeRequest(
+      owner,
+      request('selectIslandTab', { islandId: 'dock', tabId: 'other' }),
+    );
+
+    expect(result).toMatchObject({ islandTabs: { dock: 'other' } });
+    expect(validSnapshot(result)).toBe(true);
+    expect(get(owner.snapshots).islandTabs).toEqual({ dock: 'other' });
+  });
+
+  it.each([
+    { islandId: 'missing', tabId: 'home' },
+    { islandId: 'dock', tabId: 'missing' },
+    { islandId: '', tabId: 'home' },
+    { islandId: 'dock', tabId: '' },
+  ])('rejects unavailable island selections: %j', async (payload) => {
+    settings.deck.pinnedIslands = [
+      {
+        id: 'dock',
+        enabled: true,
+        edge: 'left',
+        size: 26,
+        header: 'auto',
+        showOnApplets: false,
+        tabs: [{ id: 'home', pageId: 'page-1' }],
+      },
+    ];
+    owner = new RuntimeSession();
+    await expect(handleRuntimeRequest(owner, request('selectIslandTab', payload))).rejects.toThrow(
+      'Island tab is unavailable',
+    );
+    expect(get(owner.snapshots).islandTabs).toEqual({});
+  });
+});
+
+describe('island tab protocol validation', () => {
+  const message = {
+    kind: 'request',
+    sourceId: 'mirror',
+    requestId: 'request',
+    revision: 1,
+    request: request('selectIslandTab', { islandId: 'dock', tabId: 'home' }),
+  };
+
+  it('accepts a valid selection and snapshot', () => {
+    expect(validMessage(message)).toBe(true);
+    expect(validSnapshot({ ...EMPTY, islandTabs: { dock: 'home' } })).toBe(true);
+  });
+
+  it.each([
+    { islandId: '', tabId: 'home' },
+    { islandId: 'dock', tabId: '' },
+    { islandId: 3, tabId: 'home' },
+    { islandId: 'dock', tabId: 'x'.repeat(129) },
+    { islandId: 'dock', tabId: 'home', extra: true },
+  ])('rejects malformed selection payloads: %j', (payload) => {
+    expect(validMessage({ ...message, request: request('selectIslandTab', payload) })).toBe(false);
+  });
+
+  it.each([
+    { '': 'home' },
+    { dock: '' },
+    { dock: 3 },
+    { ['x'.repeat(129)]: 'home' },
+    { dock: 'x'.repeat(129) },
+  ])('rejects malformed snapshot island tabs: %j', (islandTabs) => {
+    expect(validSnapshot({ ...EMPTY, islandTabs })).toBe(false);
   });
 });

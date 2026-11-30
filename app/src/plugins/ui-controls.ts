@@ -7,6 +7,7 @@ import MixerControl from '../features/controls/ui/MixerControl.svelte';
 import SliderControl from '../features/controls/ui/SliderControl.svelte';
 import SliderFace from '../features/controls/ui/SliderFace.svelte';
 import WebControl from '../features/controls/ui/WebControl.svelte';
+import IslandControl from '../features/islands/ui/IslandControl.svelte';
 import { emptyScenario } from '../features/automation/scenario';
 import type { PluginApi } from '../features/plugins/contracts';
 
@@ -124,6 +125,22 @@ export function registerUiControls(api: PluginApi) {
       scenario: emptyScenario(),
       variants: [{ id: 'state-1', label: '' }],
       options: { url: '', zoom: 100, refresh: 0, interactive: false },
+    }),
+  });
+  api.registerControl({
+    type: 'island',
+    title: 'Island',
+    icon: 'PanelsTopLeft',
+    component: IslandControl,
+    size: { w: 3, h: 2 },
+    minSize: { w: 2, h: 2 },
+    maxSize: { w: 12, h: 8 },
+    triggers: [],
+    create: () => ({
+      name: 'Island',
+      scenario: emptyScenario(),
+      variants: [{ id: 'state-1', label: '' }],
+      options: { header: 'auto', tabs: [] },
     }),
   });
 }

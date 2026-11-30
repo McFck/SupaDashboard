@@ -18,6 +18,7 @@
   import { setPageApplet, setPageHidden } from '../page-commands';
   import { finishGridResize } from '../slot-edits';
   import AutoSwitchEditor from './AutoSwitchEditor.svelte';
+  import PinnedIslandsEditor from '../../islands/editor/PinnedIslandsEditor.svelte';
   import Row from '../../../panel/ui/Row.svelte';
   import Section from '../../../panel/ui/Section.svelte';
 
@@ -26,7 +27,7 @@
 
   const CANVAS_PALETTE = ['#0a0a0a', '#171717', '#0f172a', '#1e1b4b', '#052e16', '#3f0d12'];
 
-  let { page }: { page: Page } = $props();
+  let { page, oneditPage }: { page: Page; oneditPage?: (pageId: string) => void } = $props();
 
   const NONE = '';
   const appletOptions = $derived([
@@ -272,6 +273,9 @@
       {/each}
     </Section>
   {/if}
+  <Section title="Pinned islands">
+    <PinnedIslandsEditor oneditpage={oneditPage} />
+  </Section>
 </div>
 <AutoSwitchEditor
   bind:open={autoSwitchOpen}

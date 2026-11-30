@@ -9,6 +9,7 @@ export type RuntimeSnapshot = {
   owner: boolean;
   revision: number;
   activePage: string;
+  islandTabs?: Readonly<Record<string, string>>;
   variables: VariableSnapshot;
   busy: Readonly<Record<string, number>>;
   content: Readonly<Record<string, { slide: number; reload: number }>>;
@@ -19,6 +20,7 @@ export const EMPTY: RuntimeSnapshot = {
   owner: false,
   revision: 0,
   activePage: 'page-1',
+  islandTabs: {},
   variables: { revision: 0, records: {} },
   busy: {},
   content: {},

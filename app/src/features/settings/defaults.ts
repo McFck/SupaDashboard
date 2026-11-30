@@ -30,7 +30,7 @@ export const DEFAULT_PAGE: Page = {
 };
 
 export const DEFAULTS: Settings = {
-  version: 24,
+  version: 25,
   display: {
     monitor: null,
     monitorLabel: null,

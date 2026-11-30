@@ -30,6 +30,7 @@ import {
   syncActivePageVariable,
   type PageChangeReason,
 } from '../../features/layout/page-controller';
+import { IslandController } from '../../features/islands/island-controller';
 import { hasPlacement, storedPlacements } from '../../features/layout/placements';
 import { ContentController } from '../../features/media/content-controller';
 import { StatusController } from '../../features/media/status-controller';
@@ -41,9 +42,8 @@ import { startClock } from '../../features/automation/clock';
 import { startAppWatcher } from '../../features/apps/watcher.svelte';
 import { EMPTY, type RuntimeSnapshot } from './state';
 import { VariableSaver, type VariablePersistence } from './variable-persistence';
-import { effectiveVariant } from '../../features/controls/control-state';
+import { controlFingerprint, controlStateId, variableValues } from './control-helpers';
 import { ExecutionEngine } from '../../features/automation/execution-engine';
-import type { ControlConfig } from '../../features/controls/model';
 import { EffectRuntime } from '../../features/effects/effect-runtime';
 import { stateIndex } from '../../features/controls/variants';
 
@@ -55,29 +55,6 @@ export type RuntimeOptions = {
   onAppletFailed?: (appletId: string) => void;
   onAppsFailed?: () => void;
 };
-
-/** The state a control shows now: its variable binding first, else its manual state. */
-export function controlStateId(
-  control: ControlConfig,
-  variables: Parameters<typeof effectiveVariant>[1],
-) {
-  return effectiveVariant(control, variables, settings.variants[control.id] ?? 0).stateId;
-}
-
-function fingerprint(control: ControlConfig) {
-  return JSON.stringify({
-    scenario: control.scenario,
-    stateBindings: control.stateBindings,
-    stateRoles: control.stateRoles,
-    states: control.variants.map((variant) => variant.id),
-  });
-}
-
-function valuesOf(snapshot: VariableSnapshot) {
-  return Object.fromEntries(
-    Object.entries(snapshot.records).map(([id, record]) => [id, record.value]),
-  );
-}
 
 let current: RuntimeSession | undefined;
 
@@ -98,6 +75,7 @@ export class RuntimeSession {
   private readonly content: ContentController;
   private readonly status: StatusController;
   readonly pages: PageController;
+  readonly islands: IslandController;
   readonly applets: AppletController;
   private unsubscribeVariables: () => void = () => {};
   private detachRegistry: () => void = () => {};
@@ -136,6 +114,11 @@ export class RuntimeSession {
         this.emitEvent(id, parameter, payload, ancestry),
       onEventFailure: () => this.reportEventFailure('page.changed', 'condition'),
     });
+    this.islands = new IslandController(
+      () => settings,
+      () => this.isOwner,
+      () => this.publish(),
+    );
     this.applets = new AppletController({
       definitions: registeredApplets,
       variables: this.variables,
@@ -180,13 +163,13 @@ export class RuntimeSession {
       },
       getFingerprint: (id) => {
         const control = controlById(id);
-        return control ? fingerprint(control) : undefined;
+        return control ? controlFingerprint(control) : undefined;
       },
       onBusyChange: () => this.publish(),
       onFailure: this.onFailure,
       onQueueFull: options.onQueueFull,
     });
-    this.lastValues = valuesOf(this.variables.snapshot());
+    this.lastValues = variableValues(this.variables.snapshot());
     try {
       this.start();
     } catch (error) {
@@ -227,7 +210,9 @@ export class RuntimeSession {
       });
       $effect(() => {
         const pages = settings.deck.pages;
+        void settings.deck.pinnedIslands;
         this.pages.reconcile(pages);
+        this.islands.reconcile();
         this.applets.sync(pages.map((page) => page.applet));
         this.pages.syncAutoSwitch(this.predicateEnv);
       });
@@ -262,7 +247,7 @@ export class RuntimeSession {
         ).catch(() => {});
       }
     }
-    this.lastValues = valuesOf(snapshot);
+    this.lastValues = variableValues(snapshot);
   }
 
   get isOwner() {
@@ -411,11 +396,12 @@ export class RuntimeSession {
 
   reconcile(controls: Settings['controls']) {
     this.execution.reconcile(
-      new Map(controls.map((control) => [control.id, fingerprint(control)] as const)),
+      new Map(controls.map((control) => [control.id, controlFingerprint(control)] as const)),
     );
     const placed = new Set(storedPlacements(settings).map((placement) => placement.item.control));
     this.content.reconcile(controls, placed);
     this.status.reconcile(controls, placed);
+    this.islands.reconcile();
     this.publish();
   }
 
@@ -489,6 +475,7 @@ export class RuntimeSession {
       owner: true,
       revision: this.revision,
       activePage: this.pages.activePage,
+      islandTabs: this.islands.snapshot(),
       variables: this.variables.snapshot(),
       busy: this.execution.busy(),
       content: this.content.snapshot(),

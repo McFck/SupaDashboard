@@ -4,6 +4,7 @@ import type { Item } from '../layout/grid';
 import type { AppletSettingsEntry, Page, PageAutoSwitch, Settings } from './schema';
 import { DEFAULT_PAGE } from './defaults';
 import { isRecord } from '../automation/plain-data';
+import { normalizePinnedIslands } from '../islands/model';
 import { object, positiveInteger } from './upgrade';
 
 function normalizeItems(raw: unknown, itemIds: Set<string>): Item[] {
@@ -199,6 +200,12 @@ export function normalizeLayout(saved: Record<string, unknown>) {
     }
   }
   const appletLayouts = normalizeAppletLayouts(saved.appletLayouts, itemIds);
+  const pinnedIslands = normalizePinnedIslands(deck.pinnedIslands);
   const activePage = pages.find((page) => page.id === deck.activePage)?.id ?? pages[0].id;
-  return { deck: { pages, activePage }, appletLayouts, pageIds, itemIds };
+  return {
+    deck: { pages, activePage, ...(pinnedIslands.length ? { pinnedIslands } : {}) },
+    appletLayouts,
+    pageIds,
+    itemIds,
+  };
 }

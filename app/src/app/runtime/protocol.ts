@@ -17,6 +17,7 @@ const REQUEST_TYPES = [
   'deleteVariable',
   'stop',
   'changePage',
+  'selectIslandTab',
 ] as const;
 /** Page changes another window may ask the owner for; actions and reconciliation stay in the owner. */
 const REMOTE_PAGE_REASONS = ['dot', 'swipe'] as const satisfies readonly PageChangeReason[];
@@ -25,9 +26,14 @@ const MAX_ID_LENGTH = 128;
 
 export type RemotePageChangeReason = (typeof REMOTE_PAGE_REASONS)[number];
 export type PageChangePayload = { page: string; reason: RemotePageChangeReason };
+export type IslandTabPayload = { islandId: string; tabId: string };
 export type RuntimeRequest =
   | { type: 'changePage'; payload: PageChangePayload }
-  | { type: Exclude<(typeof REQUEST_TYPES)[number], 'changePage'>; payload?: unknown };
+  | { type: 'selectIslandTab'; payload: IslandTabPayload }
+  | {
+      type: Exclude<(typeof REQUEST_TYPES)[number], 'changePage' | 'selectIslandTab'>;
+      payload?: unknown;
+    };
 export type SyncMessage =
   | {
       kind: 'request';
@@ -63,11 +69,42 @@ export function validPageChangePayload(value: unknown): value is PageChangePaylo
   );
 }
 
+export function validIslandTabPayload(value: unknown): value is IslandTabPayload {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    Object.keys(value).sort().join(',') === 'islandId,tabId' &&
+    typeof value.islandId === 'string' &&
+    value.islandId.length > 0 &&
+    value.islandId.length <= MAX_ID_LENGTH &&
+    typeof value.tabId === 'string' &&
+    value.tabId.length > 0 &&
+    value.tabId.length <= MAX_ID_LENGTH
+  );
+}
+
+function validIslandTabs(value: unknown) {
+  return (
+    value === undefined ||
+    (isRecord(value) &&
+      Object.entries(value).every(
+        ([k, v]) =>
+          k.length > 0 &&
+          k.length <= MAX_ID_LENGTH &&
+          typeof v === 'string' &&
+          v.length > 0 &&
+          v.length <= MAX_ID_LENGTH,
+      ))
+  );
+}
+
 function validRequest(request: unknown) {
   return (
     isRecord(request) &&
     (REQUEST_TYPES as readonly unknown[]).includes(request.type) &&
-    (request.type !== 'changePage' || validPageChangePayload(request.payload))
+    (request.type !== 'changePage' || validPageChangePayload(request.payload)) &&
+    (request.type !== 'selectIslandTab' || validIslandTabPayload(request.payload))
   );
 }
 
@@ -116,6 +153,7 @@ export function validSnapshot(value: unknown): value is RuntimeSnapshot {
   return (
     isRecord(value) &&
     typeof value.activePage === 'string' &&
+    validIslandTabs(value.islandTabs) &&
     validVariableSnapshot(value.variables) &&
     isRecord(value.busy) &&
     (value.effects === undefined || validTileEffects(value.effects)) &&

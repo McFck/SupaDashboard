@@ -61,6 +61,7 @@ afterEach(async () => {
   actions.delete('page.next');
   actions.delete('page.prev');
   actions.delete('page.goto');
+  actions.delete('island.tab');
   const applet = applets.get('runtime-applet');
   if (applet) applets.set(applet.id, { ...applet, start: undefined });
   vi.useRealTimers();
@@ -416,9 +417,13 @@ describe('automation runtime', () => {
     } as unknown as ActionContext;
     const next = actions.get('page.next')!;
     const goTo = actions.get('page.goto')!;
+    const islandTab = actions.get('island.tab')!;
     await expect(
       Promise.resolve().then(() => goTo.run({ page: 'missing' }, context)),
     ).rejects.toThrow('Page is unavailable');
+    await expect(
+      Promise.resolve().then(() => islandTab.run({ island: 'missing', tab: 'next' }, context)),
+    ).rejects.toThrow('Island tab is unavailable');
     await runtime.dispose();
     await expect(Promise.resolve().then(() => next.run({}, context))).rejects.toThrow(
       'runtime is unavailable',

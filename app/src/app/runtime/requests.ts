@@ -9,7 +9,7 @@ import {
   type VariableValue,
 } from '../../features/automation/variables';
 import type { RuntimeSession } from './session.svelte';
-import type { PageChangePayload, RuntimeRequest } from './protocol';
+import type { IslandTabPayload, PageChangePayload, RuntimeRequest } from './protocol';
 
 const MAX_ITEM_ID = 128;
 const MAX_EVENT_TEXT = 256;
@@ -30,6 +30,10 @@ export async function handleRuntimeRequest(runtime: RuntimeSession, request: Run
 
     case 'changePage':
       changePage(runtime, request.payload);
+      return snapshot();
+
+    case 'selectIslandTab':
+      selectIslandTab(runtime, request.payload);
       return snapshot();
 
     case 'simulate':
@@ -89,6 +93,12 @@ function changePage(runtime: RuntimeSession, change: PageChangePayload) {
     throw new Error('Page is unavailable');
   }
   runtime.changePage(change.page, change.reason);
+}
+
+function selectIslandTab(runtime: RuntimeSession, payload: IslandTabPayload) {
+  if (!runtime.islands.select(payload.islandId, payload.tabId)) {
+    throw new Error('Island tab is unavailable');
+  }
 }
 
 function simulate(runtime: RuntimeSession, payload: Payload) {

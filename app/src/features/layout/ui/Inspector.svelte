@@ -14,12 +14,14 @@
     selection,
     onselect,
     oneditScenario,
+    oneditPage,
     page,
     layoutTarget,
   }: {
     selection: Selection;
     onselect: (s: Selection, target?: LayoutTarget) => void;
     oneditScenario: (controlId: string, itemId: string, trigger?: Trigger) => void;
+    oneditPage?: (pageId: string) => void;
     page: Page;
     layoutTarget: LayoutTarget;
   } = $props();
@@ -44,6 +46,7 @@
       {layoutTarget}
       {onselect}
       {oneditScenario}
+      {oneditPage}
     />
   {:else if cell}
     <AddWidgetPicker
@@ -52,6 +55,9 @@
       {onselect}
     />
   {:else}
-    <DeckSettings {page} />
+    <DeckSettings
+      {page}
+      {oneditPage}
+    />
   {/if}
 </aside>

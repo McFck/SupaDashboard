@@ -5,6 +5,7 @@ import { isRecord } from '../automation/plain-data';
 import { object, upgrade } from './upgrade';
 import { normalizeAppletSettings, normalizeLayout } from './normalize-layout';
 import { readNowPlayingOptions } from '../media/now-playing';
+import { normalizeIslandOptions } from '../islands/model';
 
 /** Bring any saved settings up to the current version without losing the user's controls. */
 export function migrate(input: unknown): Settings {
@@ -24,6 +25,10 @@ export function migrate(input: unknown): Settings {
   }
   const controls = rawControls.map((control) => normalizeControl(control));
   for (const control of controls) {
+    if (control.type === 'island') {
+      control.options = normalizeIslandOptions(control.options);
+      continue;
+    }
     if (control.type !== 'nowPlaying') {
       continue;
     }
