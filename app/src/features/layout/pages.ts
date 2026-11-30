@@ -5,7 +5,7 @@ import { evaluatePredicate, type PredicateEnvironment } from '../automation/expr
 import { clonePlain } from '../automation/plain-data';
 import { pageItems } from './placements';
 
-export const MAX_PAGES = 10;
+export const MAX_PAGES = 50;
 export type PageChange = { pages: Page[] };
 export type PageDeckChange = PageChange & {
   controls: ControlConfig[];

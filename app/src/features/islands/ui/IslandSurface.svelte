@@ -5,11 +5,11 @@
   import { runtimeCommands } from '../../../app/runtime/commands';
   import { runtimeView } from '../../../app/runtime/state';
   import { settings } from '../../settings/state.svelte';
-  import type { Page } from '../../settings/schema';
   import DeckGrid from '../../layout/ui/DeckGrid.svelte';
   import Icon from '../../controls/ui/Icon.svelte';
   import { getIslandAncestry, setIslandAncestry } from '../context';
   import {
+    cropPageLayout,
     resolveActiveTab,
     stepIslandTab,
     tabDisplayLabel,
@@ -104,20 +104,6 @@
   });
   setIslandAncestry(() => childAncestry);
 
-  function compactLayoutOf(page: Page | undefined) {
-    if (!page) {
-      return undefined;
-    }
-    return {
-      rows: page.rows,
-      cols: page.cols,
-      size: page.size,
-      sizing: 'auto' as const,
-      gap: Math.min(page.gap, 10),
-      items: page.items,
-    };
-  }
-
   let shownTab: { id: string; index: number } | undefined;
   const motion = new IslandMotion({
     panel: (id) => panelNodes.get(id),
@@ -125,13 +111,14 @@
     width: () => bodyWidth,
   });
 
-  $effect(() => {
+  // Start WAAPI before paint so the incoming tab never flashes at rest before animating.
+  $effect.pre(() => {
     const id = activeId;
     const index = activeIndex;
     untrack(() => {
       if (id && shownTab && shownTab.id !== id) {
         const direction: 1 | -1 = index < shownTab.index ? -1 : 1;
-        void motion.transition(shownTab.id, id, direction);
+        motion.start(shownTab.id, id, direction);
       }
       shownTab = id ? { id, index } : undefined;
     });
@@ -330,8 +317,8 @@
                 {#if badge.text}
                   <Badge
                     data-island-badge
-                    variant="secondary"
-                    class="h-[18px] bg-white/[.08] px-1.5 text-[11px] font-medium tabular-nums text-foreground/85"
+                    variant="outline"
+                    class="h-[18px] max-w-20 shrink-0 truncate px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground"
                   >
                     {badge.text}
                   </Badge>
@@ -339,7 +326,7 @@
                   <span
                     data-island-badge
                     aria-hidden="true"
-                    class="size-1.5 shrink-0 rounded-full bg-primary"
+                    class="size-1.5 shrink-0 rounded-full bg-foreground/65"
                   ></span>
                 {/if}
               {/if}
@@ -363,7 +350,7 @@
         {@const isLeaving = motion.leavingId === tab.id}
         {@const isShown = isActive || isLeaving}
         {@const page = tabTargetPage(tab, settings.deck.pages, hostAncestry)}
-        {@const layout = compactLayoutOf(page)}
+        {@const layout = page ? cropPageLayout(page) : undefined}
         <div
           use:registerPanel={tab.id}
           data-island-panel={tab.id}
@@ -382,6 +369,7 @@
                 {layout}
                 availableWidth={bodyWidth}
                 availableHeight={bodyHeight}
+                fill={true}
                 visible={isActive && parentVisible}
                 pageRenderVisible={isShown && pageRenderVisible && parentVisible}
                 {editorPreview}
@@ -423,6 +411,12 @@
     .island-tabs {
       margin-left: 0;
       width: 100%;
+    }
+
+    .island-tab {
+      padding-inline: 10px;
+      font-size: 12px;
+      gap: 4px;
     }
   }
 

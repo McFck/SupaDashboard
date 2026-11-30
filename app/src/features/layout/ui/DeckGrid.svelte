@@ -9,6 +9,7 @@
     clampResizeRect,
     fits,
     fitDeck,
+    resolveGridBox,
     inside,
     tileRadius,
     type FittedDeck,
@@ -51,6 +52,7 @@
     selected = null,
     availableWidth,
     availableHeight,
+    fill = false,
     visible,
     pageRenderVisible = false,
     resolvePresentation,
@@ -69,7 +71,7 @@
     selected?: Selection;
     availableWidth?: number;
     availableHeight?: number;
-    /** Explicit visibility override for mini-pages hosted inside islands; defaults to activePage check. */
+    fill?: boolean;
     visible?: boolean;
     pageRenderVisible?: boolean;
     onselect?: (s: Selection, target?: LayoutTarget) => void;
@@ -101,6 +103,7 @@
   const metrics = $derived(
     availableWidth == null || availableHeight == null ? intrinsic : (lastFit ?? intrinsic),
   );
+  const box = $derived(resolveGridBox(deck, metrics, fill, availableWidth, availableHeight));
   const pitch = $derived(metrics.cell + metrics.gap);
   const items = $derived(
     deck.items.flatMap((item) => {
@@ -311,13 +314,13 @@
 <div
   bind:this={grid}
   class="relative isolate grid"
-  style:width="{metrics.width}px"
-  style:height="{metrics.height}px"
-  style:padding="{metrics.gap}px"
-  style:gap="{metrics.gap}px"
-  style:grid-template-columns="repeat({deck.cols}, {metrics.cell}px)"
-  style:grid-template-rows="repeat({deck.rows}, {metrics.cell}px)"
-  style:--tile-radius="{tileRadius(metrics.cell)}px"
+  style:width="{box.width}px"
+  style:height="{box.height}px"
+  style:padding="{box.gap}px"
+  style:gap="{box.gap}px"
+  style:grid-template-columns="repeat({deck.cols}, {box.cellW}px)"
+  style:grid-template-rows="repeat({deck.rows}, {box.cellH}px)"
+  style:--tile-radius="{tileRadius(Math.min(box.cellW, box.cellH))}px"
 >
   {#if editing}
     {#each { length: deck.rows * deck.cols }, i (i)}
@@ -389,8 +392,8 @@
               {pageRendered}
               w={renderItem.w}
               h={renderItem.h}
-              pixelWidth={renderItem.w * pitch - metrics.gap}
-              pixelHeight={renderItem.h * pitch - metrics.gap}
+              pixelWidth={renderItem.w * box.pitchX - box.gap}
+              pixelHeight={renderItem.h * box.pitchY - box.gap}
               {presentation}
               itemId={item.id}
               pressFeedbackDisabled={editing || !pageVisible}

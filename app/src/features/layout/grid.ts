@@ -2,6 +2,13 @@ export type Item = { id: string; control: string; x: number; y: number; w: numbe
 export type Grid = { rows: number; cols: number };
 export type DeckSizing = 'auto' | 'manual';
 export type FittedDeck = { cell: number; gap: number; width: number; height: number };
+export type FilledDeck = {
+  cellW: number;
+  cellH: number;
+  gap: number;
+  width: number;
+  height: number;
+};
 /** What the layout editor has selected: a widget, an empty cell, or nothing. */
 export type Selection = { item: string } | { cell: { x: number; y: number } } | null;
 export type Rect = Pick<Item, 'x' | 'y' | 'w' | 'h'>;
@@ -53,6 +60,58 @@ export function fitDeck(
     gap: g,
     width: cols * cell + (cols + 1) * g,
     height: rows * cell + (rows + 1) * g,
+  };
+}
+
+/** Stretch non-square cells to fill the host edge-to-edge (used inside compact island bodies). */
+export function resolveGridBox(
+  deck: { rows: number; cols: number; gap: number },
+  metrics: FittedDeck,
+  fill: boolean,
+  availableWidth?: number,
+  availableHeight?: number,
+): FilledDeck & { pitchX: number; pitchY: number } {
+  const { rows, cols } = deck;
+  if (
+    fill &&
+    Number.isInteger(rows) &&
+    rows > 0 &&
+    Number.isInteger(cols) &&
+    cols > 0 &&
+    availableWidth != null &&
+    availableHeight != null &&
+    Number.isFinite(availableWidth) &&
+    availableWidth > 0 &&
+    Number.isFinite(availableHeight) &&
+    availableHeight > 0
+  ) {
+    const rawGap = Number.isFinite(deck.gap) ? Math.max(0, deck.gap) : 8;
+    const gap = Math.min(
+      rawGap,
+      availableWidth / (2 * (cols + 1)),
+      availableHeight / (2 * (rows + 1)),
+    );
+    const cellW = Math.max(1, (availableWidth - (cols + 1) * gap) / cols);
+    const cellH = Math.max(1, (availableHeight - (rows + 1) * gap) / rows);
+    return {
+      width: availableWidth,
+      height: availableHeight,
+      gap,
+      cellW,
+      cellH,
+      pitchX: cellW + gap,
+      pitchY: cellH + gap,
+    };
+  }
+  const pitch = metrics.cell + metrics.gap;
+  return {
+    width: metrics.width,
+    height: metrics.height,
+    gap: metrics.gap,
+    cellW: metrics.cell,
+    cellH: metrics.cell,
+    pitchX: pitch,
+    pitchY: pitch,
   };
 }
 

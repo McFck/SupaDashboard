@@ -1,6 +1,7 @@
 // Island model: shared types, validation, normalization, and lookup for both on-page island tiles and pinned islands.
 import { isRecord } from '../automation/plain-data';
 import type { ControlConfig } from '../controls/model';
+import { inside, type DeckSizing, type Item } from '../layout/grid';
 import type { Page, Settings } from '../settings/schema';
 
 export const ISLAND_EDGES = ['right', 'left', 'bottom', 'top'] as const;
@@ -303,4 +304,38 @@ export function tabDisplayLabel(tab: IslandTab, pages: readonly Page[]): string 
 
 export function islandTabOptions(control: ControlConfig): IslandOptions {
   return readIslandOptions(control.options);
+}
+
+/** Crops empty outer rows/columns of a page so widgets inside an island fill the available space cleanly. */
+export function cropPageLayout(page: Page): {
+  rows: number;
+  cols: number;
+  size: number;
+  sizing: DeckSizing;
+  gap: number;
+  items: Item[];
+} {
+  const valid = page.items.filter((item) => inside(item, page));
+  const gap = Math.min(page.gap, 8);
+  if (!valid.length) {
+    return { rows: page.rows, cols: page.cols, size: page.size, sizing: 'auto', gap, items: [] };
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const item of valid) {
+    minX = Math.min(minX, item.x);
+    minY = Math.min(minY, item.y);
+    maxX = Math.max(maxX, item.x + item.w);
+    maxY = Math.max(maxY, item.y + item.h);
+  }
+  return {
+    rows: Math.max(1, maxY - minY),
+    cols: Math.max(1, maxX - minX),
+    size: page.size,
+    sizing: 'auto',
+    gap,
+    items: valid.map((item) => ({ ...item, x: item.x - minX, y: item.y - minY })),
+  };
 }

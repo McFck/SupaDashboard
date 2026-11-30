@@ -4,6 +4,7 @@ import type { ControlConfig } from '../controls/model';
 import { DEFAULT_PAGE, DEFAULTS } from '../settings/defaults';
 import type { IslandTab } from './model';
 import {
+  cropPageLayout,
   normalizeIslandOptions,
   normalizePinnedIslands,
   resolveActiveTab,
@@ -264,5 +265,25 @@ describe('island controller', () => {
     expect(controller.step('dock', 'next')).toBe(false);
     expect(controller.snapshot()).toEqual({});
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('crops empty outer margins so island widgets fill available space', () => {
+    const cropped = cropPageLayout({
+      ...DEFAULT_PAGE,
+      rows: 4,
+      cols: 6,
+      gap: 14,
+      items: [
+        { id: 'a', control: 'c1', x: 2, y: 1, w: 2, h: 1 },
+        { id: 'b', control: 'c2', x: 3, y: 2, w: 1, h: 1 },
+      ],
+    });
+    expect(cropped.cols).toBe(2);
+    expect(cropped.rows).toBe(2);
+    expect(cropped.gap).toBe(8);
+    expect(cropped.items).toEqual([
+      { id: 'a', control: 'c1', x: 0, y: 0, w: 2, h: 1 },
+      { id: 'b', control: 'c2', x: 1, y: 1, w: 1, h: 1 },
+    ]);
   });
 });

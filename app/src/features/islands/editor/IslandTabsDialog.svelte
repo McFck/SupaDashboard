@@ -12,15 +12,13 @@
   import { Switch } from '$lib/components/ui/switch';
   import { sortable } from '$lib/sortable/sortable';
   import { springDuration, springProgress } from '$lib/spring';
-  import { runtimeView } from '../../../app/runtime/state';
-  import { parseAppVariable } from '../../apps/keys';
   import { clonePlain } from '../../automation/plain-data';
   import IconPicker from '../../controls/editor/IconPicker.svelte';
   import Choice from '../../plugins/ui/Choice.svelte';
-  import SuggestionInput from '../../plugins/ui/SuggestionInput.svelte';
   import { settings } from '../../settings/state.svelte';
   import { createMiniPage } from '../commands';
   import { tabDisplayLabel, type IslandTab } from '../model';
+  import StatusTemplateInput from './StatusTemplateInput.svelte';
 
   type StatusKind = 'off' | 'auto' | 'custom';
 
@@ -72,16 +70,6 @@
   );
   const selected = $derived(draft.find((entry) => entry.id === selectedId) ?? draft[0]);
   const targetPage = $derived(pages.find((page) => page.id === selected?.pageId));
-  const variableOptions = $derived(
-    Object.values($runtimeView.variables.records)
-      .filter((record) => !parseAppVariable(record.definition.id))
-      .map((record) => ({
-        value: record.definition.id,
-        label: record.definition.name,
-        detail: record.definition.id,
-        unavailable: record.definition.available === false,
-      })),
-  );
   const statusKind = $derived<StatusKind>(
     !selected || selected.statusMode === 'off'
       ? 'off'
@@ -118,16 +106,6 @@
         statusVariable: undefined,
       });
     }
-  }
-
-  function insertBinding(variableId: string) {
-    if (!variableId || !selected) {
-      return;
-    }
-    const token = `{{${variableId}}}`;
-    const current = templateValue;
-    const next = current ? `${current} ${token}` : token;
-    updateSelected({ statusMode: 'value', statusTemplate: next, statusVariable: undefined });
   }
 
   function appendTab(pageId: string) {
@@ -188,8 +166,10 @@
     if (to < 0 || to >= draft.length) {
       return;
     }
-    event.preventDefault();
-    reorder(index, to);
+    if (event.altKey) {
+      event.preventDefault();
+      reorder(index, to);
+    }
   }
 
   function flip(_node: Element, { from, to }: { from: DOMRect; to: DOMRect }) {
@@ -264,41 +244,38 @@
           bind:this={list}
           use:sortable={{
             axis: 'y',
+            enabled: draft.length > 1,
             items: () => [...(list?.querySelectorAll<HTMLElement>('[data-tab-row]') ?? [])],
-            handle: '[data-sort-handle]',
             onmove: dragged,
           }}
-          class="grid min-h-0 flex-1 content-start gap-1 overflow-y-auto"
+          class="grid min-h-0 flex-1 content-start gap-1 overflow-y-auto p-0.5"
         >
           {#each draft as entry, index (entry.id)}
             {@const active = selected?.id === entry.id}
-            <div
+            <button
+              type="button"
               data-tab-row
               animate:flip
-              class="flex min-w-0 items-center gap-1 rounded-lg px-1.5 py-1 transition-colors {active
+              aria-current={active ? 'true' : undefined}
+              class="flex min-w-0 w-full touch-none items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40 {draft.length >
+              1
+                ? 'cursor-grab active:cursor-grabbing'
+                : 'cursor-pointer'} {active
                 ? 'bg-card text-foreground'
                 : 'text-muted-foreground hover:bg-card/50 hover:text-foreground'}"
+              onclick={() => (selectedId = entry.id)}
+              onkeydown={(event) => handleKeydown(event, index)}
             >
               {#if draft.length > 1}
-                <button
-                  type="button"
-                  data-sort-handle
-                  aria-label="Reorder tab"
-                  class="grid h-7 w-4 shrink-0 cursor-grab touch-none place-items-center rounded opacity-60 outline-none hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/40 active:cursor-grabbing"
-                  onkeydown={(event) => handleKeydown(event, index)}
-                >
-                  <GripVertical class="size-3.5" />
-                </button>
+                <GripVertical
+                  aria-hidden="true"
+                  class="size-3.5 shrink-0 opacity-50"
+                />
               {/if}
-              <button
-                type="button"
-                aria-current={active ? 'true' : undefined}
-                class="min-w-0 flex-1 truncate px-1.5 py-1 text-left text-sm font-medium outline-none"
-                onclick={() => (selectedId = entry.id)}
-              >
+              <span class="min-w-0 flex-1 truncate">
                 {tabDisplayLabel(entry, settings.deck.pages)}
-              </button>
-            </div>
+              </span>
+            </button>
           {/each}
         </div>
         <div class="mt-3 grid grid-cols-2 gap-1.5 pt-2">
@@ -320,11 +297,11 @@
         </div>
       </div>
 
-      <div class="grid min-h-0 content-start gap-4 overflow-y-auto p-5">
+      <div class="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
         {#if selected}
           <div class="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-3">
             <span class="text-sm font-medium text-muted-foreground">Page</span>
-            <div class="flex min-w-0 items-center gap-2">
+            <div class="flex min-w-0 items-center gap-1.5">
               <div class="min-w-0 flex-1">
                 <Choice
                   aria-label="Tab page"
@@ -348,7 +325,7 @@
 
           <div class="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-3">
             <span class="text-sm font-medium text-muted-foreground">Label</span>
-            <div class="flex min-w-0 items-center gap-2">
+            <div class="flex min-w-0 items-center gap-1.5">
               <IconPicker
                 value={selected.icon ?? undefined}
                 onchange={(icon) => updateSelected({ icon })}
@@ -388,39 +365,27 @@
           {:else if statusKind === 'custom'}
             <div class="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-3">
               <span class="text-sm font-medium text-muted-foreground">Template</span>
-              <Input
-                aria-label="Status template"
+              <StatusTemplateInput
                 value={templateValue}
-                placeholder={'{{variable}}'}
-                oninput={(event) =>
+                onchange={(statusTemplate) =>
                   updateSelected({
                     statusMode: 'value',
-                    statusTemplate: event.currentTarget.value,
+                    statusTemplate,
                     statusVariable: undefined,
                   })}
               />
             </div>
-            <div class="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-3">
-              <span class="text-sm font-medium text-muted-foreground">Binding</span>
-              <SuggestionInput
-                strict
-                value=""
-                suggestions={variableOptions}
-                placeholder="Insert binding"
-                aria-label="Insert status binding"
-                onchange={insertBinding}
-              />
-            </div>
           {/if}
 
-          <div class="flex justify-end pt-2">
+          <div class="mt-auto flex justify-end pt-2">
             <Button
               variant="ghost"
-              size="sm"
+              size="icon-sm"
+              aria-label="Remove tab"
               class="text-destructive hover:bg-destructive/10 hover:text-destructive"
               onclick={removeSelected}
             >
-              <Trash2 />Remove tab
+              <Trash2 />
             </Button>
           </div>
         {:else}
