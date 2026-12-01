@@ -58,16 +58,16 @@
     );
   }
 
-  const records = $derived(
-    Object.values($runtimeView.variables.records).sort((a, b) =>
-      displayName(a).localeCompare(displayName(b), undefined, { sensitivity: 'base' }),
-    ),
+  const records = $derived.by(() =>
+    Object.values($runtimeView.variables.records)
+      .map((record) => ({ record, label: displayName(record) }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })),
   );
   const filtered = $derived.by(() => {
     const term = query.trim().toLocaleLowerCase();
     return term
-      ? records.filter((record) =>
-          `${displayName(record)} ${record.definition.name} ${record.definition.type} ${record.definition.owner}`
+      ? records.filter(({ record, label }) =>
+          `${label} ${record.definition.name} ${record.definition.type} ${record.definition.owner}`
             .toLocaleLowerCase()
             .includes(term),
         )
@@ -80,7 +80,7 @@
       return false;
     }
     return records.some(
-      (record) =>
+      ({ record }) =>
         record.definition.id !== exceptId &&
         [record.definition.name, ...(record.definition.aliases ?? [])].some(
           (alias) => alias.trim().toLocaleLowerCase() === key,
@@ -250,9 +250,8 @@
   <div class="min-h-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable]">
     {#if filtered.length}
       <div class="grid gap-2">
-        {#each filtered as record (record.definition.id)}
+        {#each filtered as { record, label } (record.definition.id)}
           {@const id = record.definition.id}
-          {@const label = displayName(record)}
           {@const editable = isEditable(record)}
           {@const error = errors[`value:${id}`] || errors[`name:${id}`] || errors[`delete:${id}`]}
           {@const owner = record.definition.owner}

@@ -18,7 +18,6 @@
   import ScenarioStatesAside from './ScenarioStatesAside.svelte';
 
   const PULLS: readonly Trigger[] = ['swipeUp', 'swipeDown', 'swipeLeft', 'swipeRight'];
-  const PANELS: readonly ScenarioEditorTab[] = ['scenario', 'views', 'binding', 'variables'];
 
   let {
     open = $bindable(false),
@@ -120,9 +119,6 @@
       open = false;
     }
   }
-
-  const panelClass = (tab: ScenarioEditorTab) =>
-    `min-h-0 min-w-0 flex-1 flex-col ${editor.selectedTab === tab ? 'flex' : 'hidden'}`;
 </script>
 
 {#snippet tabPanel(tab: ScenarioEditorTab)}
@@ -131,7 +127,7 @@
     id={`${editorId}-${tab}-panel`}
     role="tabpanel"
     aria-labelledby={`${editorId}-${tab}-tab`}
-    class={panelClass(tab)}
+    class="flex min-h-0 min-w-0 flex-1 flex-col"
   >
     {#if tab === 'scenario'}
       <ScenarioStepsPanel {editor} />
@@ -165,7 +161,7 @@
     aria-describedby={undefined}
     onkeydown={keydown}
     onCloseAutoFocus={closeAutoFocus}
-    class="flex h-[min(760px,calc(100dvh-48px))] w-[min(1100px,calc(100vw-48px))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 data-closed:scale-100 transition-opacity motion-reduce:transition-none"
+    class="flex h-[min(760px,calc(100dvh-48px))] w-[min(1100px,calc(100vw-48px))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 [contain:layout_paint] data-closed:scale-100 transition-opacity motion-reduce:transition-none"
   >
     <Dialog.Header class="grid h-28 shrink-0 grid-rows-[48px_64px] gap-0 px-5">
       <div class="flex min-w-0 items-center gap-3 pr-9">
@@ -208,9 +204,7 @@
           {blockedTriggers}
         />
         <main class="flex min-h-0 min-w-0 flex-col overflow-hidden">
-          {#each PANELS as tab (tab)}
-            {@render tabPanel(tab)}
-          {/each}
+          {@render tabPanel(editor.selectedTab)}
         </main>
         {#if !editor.stateless}
           <ScenarioStatesAside {editor} />

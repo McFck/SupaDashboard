@@ -1,5 +1,6 @@
 // The scenario editor's working copy of one control. Edits stay in the draft until save() writes them back as one
 // settings change with one undo step; a change made elsewhere meanwhile is reported as a conflict.
+import { untrack } from 'svelte';
 import { fromStore } from 'svelte/store';
 import {
   isEmptyList,
@@ -72,9 +73,19 @@ export class ScenarioDraftEditor {
   readonly tabs = $derived<ScenarioEditorTab[]>(
     this.stateless ? ['scenario', 'variables'] : ['scenario', 'views', 'binding', 'variables'],
   );
-  readonly eventDefinitions = $derived(
-    registeredEvents(Object.values(this.runtime.current.variables.records)),
+  /** Changes only when variable definitions change, so live value ticks do not re-validate the editor. */
+  private readonly variableDefSignature = $derived(
+    Object.values(this.runtime.current.variables.records)
+      .map(
+        ({ definition }) =>
+          `${definition.id}\0${definition.name}\0${definition.type}\0${definition.available ?? ''}\0${definition.options?.join(',') ?? ''}`,
+      )
+      .join('\n'),
   );
+  readonly eventDefinitions = $derived.by(() => {
+    void this.variableDefSignature;
+    return untrack(() => registeredEvents(Object.values(this.runtime.current.variables.records)));
+  });
   readonly selectedEvent = $derived.by(() => {
     const id = this.selectedKey.startsWith('event:') ? this.selectedKey.slice(6) : '';
     return this.draft?.scenario.events.find((event) => event.id === id);
@@ -112,13 +123,23 @@ export class ScenarioDraftEditor {
     }
     return this.owner;
   });
+  private readonly baselineIssueKeys = $derived.by(() => {
+    void this.variableDefSignature;
+    const baseline = this.baseline;
+    if (!baseline) {
+      return new Set<string>();
+    }
+    return new Set(untrack(() => this.issuesOf(baseline)).map(issueKey));
+  });
   /** Only issues the draft introduced block saving; ones already stored on the control do not. */
   readonly newIssues = $derived.by(() => {
-    if (!this.draft) {
+    void this.variableDefSignature;
+    const draft = this.draft;
+    if (!draft) {
       return [];
     }
-    const existing = new Set(this.baseline ? this.issuesOf(this.baseline).map(issueKey) : []);
-    return this.issuesOf(this.draft).filter((issue) => !existing.has(issueKey(issue)));
+    const existing = this.baselineIssueKeys;
+    return untrack(() => this.issuesOf(draft)).filter((issue) => !existing.has(issueKey(issue)));
   });
   readonly conflict = $derived(
     !!this.baseline &&

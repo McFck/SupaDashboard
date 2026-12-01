@@ -33,21 +33,51 @@ const BRAND_ICONS: Record<string, string> = {
   zoom: 'zoom',
 };
 
+const APP_LIST_FRESH_MS = 3000;
 const known = $state<{ rows: AppRow[]; resolved: string[] }>({ rows: [], resolved: [] });
 const requested = new Set<string>();
 let refreshing: Promise<void> | undefined;
+let lastRefreshedAt = 0;
+
+const manualKeyList = $derived([...new Set([...settings.apps, ...usedApps(settings.controls)])]);
+const rowByKey = $derived(new Map(known.rows.map((row) => [row.key, row])));
+const slugToKey = $derived.by(() => {
+  const map = new Map<string, string>();
+  for (const key of manualKeyList) {
+    const slug = appSlug(key);
+    if (slug && !map.has(slug)) {
+      map.set(slug, key);
+    }
+  }
+  for (const row of known.rows) {
+    if (!map.has(row.slug)) {
+      map.set(row.slug, row.key);
+    }
+  }
+  return map;
+});
 
 export function refreshApps(): Promise<void> {
+  const keys = [...requested, ...manualKeyList];
   if (!isTauri()) {
-    known.resolved = [...requested, ...manualKeys()];
+    known.resolved = keys;
+    return Promise.resolve();
+  }
+  if (
+    !refreshing &&
+    known.rows.length > 0 &&
+    Date.now() - lastRefreshedAt < APP_LIST_FRESH_MS &&
+    keys.every((key) => known.resolved.includes(key))
+  ) {
     return Promise.resolve();
   }
   // Share in-flight work and retain resolved names/icons when an app leaves the live list.
-  return (refreshing ??= listApps([...requested, ...manualKeys()])
+  return (refreshing ??= listApps(keys)
     .then((rows) => {
-      const keys = new Set(rows.map((row) => row.key));
-      known.rows = [...rows, ...known.rows.filter((row) => !keys.has(row.key))];
-      known.resolved = [...requested, ...manualKeys()];
+      const present = new Set(rows.map((row) => row.key));
+      known.rows = [...rows, ...known.rows.filter((row) => !present.has(row.key))];
+      known.resolved = [...requested, ...manualKeyList];
+      lastRefreshedAt = Date.now();
     })
     .finally(() => {
       refreshing = undefined;
@@ -56,7 +86,7 @@ export function refreshApps(): Promise<void> {
 
 /** The variable name part of an app: the picker's own answer, else the file name of an `exe:` key. */
 export function appSlug(key: string): string | undefined {
-  const row = known.rows.find((item) => item.key === key);
+  const row = rowByKey.get(key);
   if (row) {
     return row.slug;
   }
@@ -71,18 +101,12 @@ export function appSlug(key: string): string | undefined {
   );
 }
 
-function manualKeys() {
-  return [...new Set([...settings.apps, ...usedApps(settings.controls)])];
-}
-
 /** Whether the picker offers this exact key, as opposed to text still being typed. */
-export const isOfferedApp = (key: string) =>
-  known.rows.some((row) => row.key === key) || manualKeys().includes(key);
+export const isOfferedApp = (key: string) => rowByKey.has(key) || manualKeyList.includes(key);
 
 /** The app a `app.<slug>.<state>` variable belongs to, among the apps the picker knows. */
 export function appKeyForSlug(slug: string): string | undefined {
-  const keys = [...manualKeys(), ...known.rows.map((row) => row.key)];
-  return keys.find((key) => appSlug(key) === slug);
+  return slugToKey.get(slug);
 }
 
 /** The key of the app whose name was typed out in full, so "steam" finishes like picking the row. */
@@ -106,12 +130,11 @@ export function appIcon(key: string) {
 }
 
 /** The readable name of an app key, never the internal id. */
-export const appName = (key: string) =>
-  known.rows.find((row) => row.key === key)?.label ?? appLabel(key);
+export const appName = (key: string) => rowByKey.get(key)?.label ?? appLabel(key);
 
 export function appOption(key: string): Option {
   requested.add(key);
-  const resolved = known.rows.some((row) => row.key === key);
+  const resolved = rowByKey.has(key);
   const loading = !resolved && !known.resolved.includes(key);
   return {
     value: key,
@@ -132,7 +155,7 @@ function appOptions(): Option[] {
     appKey: row.key,
   }));
   const listed = new Set(known.rows.map((row) => row.key));
-  for (const key of manualKeys()) {
+  for (const key of manualKeyList) {
     if (!listed.has(key)) {
       listed.add(key);
       options.push(appOption(key));

@@ -287,7 +287,10 @@
           label="Action effect"
           conflict={listOf(draft.scenario, path)?.effect ? 'Replace gesture effect' : undefined}
           onchange={(effect) =>
-            updateScenario(setScenarioEffect(draft.scenario, path, effect, step.id))}
+            onchange({
+              ...draft,
+              scenario: setScenarioEffect(draft.scenario, path, effect, step.id),
+            })}
         />
       {/snippet}
       {#snippet replacePicker()}
@@ -327,7 +330,10 @@
           onshift={(direction) => shift(step.id, direction)}
           onremove={() => updateScenario(removeScenarioStep(draft.scenario, path, step.id))}
           onupdate={(next) =>
-            updateScenario(replaceScenarioStep(draft.scenario, path, step.id, next))}
+            onchange({
+              ...draft,
+              scenario: replaceScenarioStep(draft.scenario, path, step.id, next),
+            })}
           onbind={bindVariable}
           onpick={(event) => openPicker(event, replaceKey(step.id))}
         />
