@@ -8,7 +8,7 @@ import { ScenePointer } from './scene-pointer';
 // transition, and parked that way (dropping its renderer caches) after 3 s away. The full-size display replaces
 // the picture 300 ms after the page is shown (at once when there is none), in a single frame.
 const PARK_AFTER_MS = 3000;
-const RESTORE_AFTER_MS = 300;
+const RESTORE_AFTER_MS = 120;
 // Backing-store budget: the compositor scales the display up beyond it.
 const MAX_DENSITY = 1.5;
 const MAX_PIXELS = 3_000_000;

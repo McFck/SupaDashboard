@@ -2,33 +2,27 @@
 // and a settle, and reconciliation when the page changes for any other reason (dots, actions, another window).
 import { tick } from 'svelte';
 import type { Page } from '../settings/schema';
-import { PageMotion, withDeckPinnedSpring } from './page-motion';
 import {
-  pageSwipeIntent,
+  DECK_PINNED_LAYER,
+  PageMotion,
+  deckPinnedOffset,
+  withDeckPinnedSpring,
+} from './page-motion';
+import {
+  pageDistance,
   pageSwipe,
   restingFrames,
   swipeFrames,
+  swipeStepWidth,
   type PagerFrame,
+  type PageStride,
 } from './page-swipe';
-/** Elements that take their own input; presses on them never swipe, and the drag gaps leave them out. */
-export const INTERACTIVE =
-  '[data-dashboard-tile], button, input, select, textarea, a, [contenteditable], [role="slider"]';
+import { PagerPointer } from './pager-pointer';
 
-/** A press on an empty area that does not move becomes a window drag after this delay. */
-const WINDOW_DRAG_HOLD_MS = 250;
+type OverlayMode = 'hidden' | 'docked' | 'moving';
 
-type Session = {
-  pointerId: number;
-  pointerType: string;
-  startX: number;
-  startY: number;
-  latestX: number;
-  latestY: number;
-  source: 'gap' | 'applet-input';
-  mode: 'pending' | 'horizontal' | 'vertical';
-  hold?: ReturnType<typeof setTimeout>;
-  frame: number | null;
-};
+const overlayModeOf = (offset: number | null): OverlayMode =>
+  offset === null ? 'hidden' : offset === 0 ? 'docked' : 'moving';
 
 /** The pages one swipe works on, from the press until its settle ends; `generation` invalidates it. */
 type Swipe = {
@@ -37,6 +31,10 @@ type Swipe = {
   order: string[];
   key: string;
   width: number;
+  stride: PageStride;
+  isApplet: (id: string) => boolean;
+  liveFrames: PagerFrame[];
+  overlayMode: OverlayMode;
   offset: number;
   side: number;
   generation: number;
@@ -46,6 +44,8 @@ export type PagerHost = {
   shell(): HTMLElement;
   /** Viewport whose width defines page slide distance; defaults to `shell()`. */
   viewport?: () => HTMLElement | undefined;
+  /** Unobstructed width between deck-only pinned docks; Deck-to-Deck swipes step by this width. */
+  deckWidth?: () => number;
   pages(): Page[];
   pageId(): string;
   fullscreen(): boolean;
@@ -69,14 +69,33 @@ export class Pager {
   /** A swipe or its settle animation is running. */
   busy = $state(false);
   readonly motion = new PageMotion();
-  private session: Session | null = null;
-
+  private readonly pointer: PagerPointer;
   private swipe: Swipe | null = null;
   private generation = 0;
   private expected: string | null = null;
   private tracked = '';
 
-  constructor(private readonly host: PagerHost) {}
+  constructor(private readonly host: PagerHost) {
+    this.pointer = new PagerPointer({
+      shell: () => this.host.shell(),
+      isBusy: () => this.busy,
+      hasSwipe: () => this.swipe !== null,
+      pressMode: () => this.pressMode(),
+      canDragWindow: () => this.host.canDragWindow(),
+      startWindowDrag: (pointerType) => this.host.startWindowDrag(pointerType),
+      beginSwipe: () => this.begin(),
+      paint: (dx) => this.paint(dx),
+      cancel: () => this.cancelToCurrent(),
+      release: (dx) => {
+        void this.release(dx);
+      },
+      yielded: () => this.yielded(),
+    });
+  }
+
+  get pointerDown() {
+    return this.pointer.pointerDown;
+  }
 
   start() {
     this.frames = this.activeFrames(this.host.pageId());
@@ -112,11 +131,10 @@ export class Pager {
   }
 
   private cancelToCurrent(pageId = this.host.pageId()) {
-    if (this.session) {
-      this.clear(this.session);
-    }
+    this.pointer.cancelSession();
     this.generation++;
     this.motion.cancel();
+    this.swipe = null;
     this.expected = null;
     this.frames = this.activeFrames(pageId);
     this.busy = false;
@@ -139,17 +157,35 @@ export class Pager {
     return (this.host.viewport?.() ?? this.host.shell()).getBoundingClientRect().width;
   }
 
+  private pageGeometry(pages: readonly Page[]) {
+    const width = this.viewportWidth();
+    const rawDeck = this.host.deckWidth?.() ?? width;
+    const deckWidth = Number.isFinite(rawDeck) && rawDeck > 0 && rawDeck < width ? rawDeck : width;
+    const applets = new Set(pages.filter((page) => Boolean(page.applet)).map((page) => page.id));
+    const isApplet = (id: string) => applets.has(id);
+    const stride: PageStride = (fromId, toId) =>
+      !isApplet(fromId) && !isApplet(toId) ? deckWidth : width;
+    return { width, isApplet, stride };
+  }
+
   private begin() {
-    const order = this.host.pages().map((candidate) => candidate.id);
+    const pages = this.host.pages();
+    const order = pages.map((candidate) => candidate.id);
     const sourceId = this.host.pageId();
     const offset = this.busy ? this.motion.offsetOf(sourceId) : 0;
+    const { width, isApplet, stride } = this.pageGeometry(pages);
     this.motion.cancel();
+    const overlayMode = overlayModeOf(deckPinnedOffset(this.frames, width, isApplet));
     this.swipe = {
       sourceId,
       sourceIndex: order.indexOf(sourceId),
       order,
       key: this.currentState(sourceId),
-      width: this.viewportWidth(),
+      width,
+      stride,
+      isApplet,
+      liveFrames: this.frames,
+      overlayMode,
       offset,
       side: 0,
       generation: ++this.generation,
@@ -163,20 +199,42 @@ export class Pager {
   }
 
   private activeFrames(pageId = this.host.pageId()) {
-    const order = this.host.pages().map((candidate) => candidate.id);
-    return restingFrames(order, pageId, this.viewportWidth());
+    const pages = this.host.pages();
+    const order = pages.map((candidate) => candidate.id);
+    return restingFrames(order, pageId, this.pageGeometry(pages).stride);
   }
 
   private paint(dx: number) {
     const swipe = this.swipe;
-    if (swipe) {
-      const { frames, side } = swipeFrames(
-        swipe.order,
-        swipe.sourceIndex,
-        swipe.width,
-        swipe.offset + dx,
+    if (!swipe) {
+      return;
+    }
+    const { frames, side } = swipeFrames(
+      swipe.order,
+      swipe.sourceIndex,
+      swipe.stride,
+      swipe.offset + dx,
+    );
+    swipe.side = side;
+    swipe.liveFrames = frames;
+    const overlayOffset = deckPinnedOffset(frames, swipe.width, swipe.isApplet);
+    const nextOverlayMode = overlayModeOf(overlayOffset);
+    for (const frame of frames) {
+      this.motion.setTransform(frame.id, frame.offset);
+    }
+    if (overlayOffset !== null) {
+      this.motion.setTransform(DECK_PINNED_LAYER, overlayOffset);
+    }
+    const structureChanged =
+      frames.length !== this.frames.length ||
+      frames.some(
+        (frame, index) =>
+          frame.id !== this.frames[index]?.id ||
+          frame.mediaVisible !== this.frames[index]?.mediaVisible ||
+          frame.active !== this.frames[index]?.active,
       );
-      swipe.side = side;
+    if (structureChanged || nextOverlayMode !== swipe.overlayMode) {
+      swipe.overlayMode = nextOverlayMode;
       this.frames = frames;
     }
   }
@@ -196,12 +254,9 @@ export class Pager {
       return;
     }
 
-    const { targetIndex } = pageSwipe(
-      swipe.offset + dx,
-      swipe.width,
-      swipe.sourceIndex,
-      swipe.order.length,
-    );
+    const total = swipe.offset + dx;
+    const stepWidth = swipeStepWidth(swipe.order, swipe.sourceIndex, swipe.stride, total);
+    const { targetIndex } = pageSwipe(total, stepWidth, swipe.sourceIndex, swipe.order.length);
     const targetId = swipe.order[targetIndex] ?? swipe.sourceId;
     let accepted = targetId === swipe.sourceId;
     if (!accepted) {
@@ -239,13 +294,19 @@ export class Pager {
       return;
     }
     const side = Math.sign(targetIndex - sourceIndex) || swipe.side;
-    const frames = this.frames.map((frame) => ({
+    const frames = swipe.liveFrames.map((frame) => ({
       ...frame,
       active: frame.id === targetId,
       mediaVisible: frame.id === targetId || frame.id === swipe.sourceId,
     }));
     if (!frames.some((frame) => frame.id === targetId)) {
-      frames.push({ id: targetId, offset: side * swipe.width, active: false, mediaVisible: true });
+      const distance = pageDistance(swipe.order, swipe.sourceIndex, targetIndex, swipe.stride);
+      frames.push({
+        id: targetId,
+        offset: distance || side * swipe.width,
+        active: true,
+        mediaVisible: true,
+      });
     }
     this.frames = frames;
     await tick();
@@ -253,17 +314,12 @@ export class Pager {
       return;
     }
 
-    // Every frame ends one width per page from the target, so a parked page never crosses the view.
+    // Every frame ends at its cumulative stride distance from the target so all pages move as one rigid strip.
     const order = pages.map((candidate) => candidate.id);
-    const synced = withDeckPinnedSpring(
-      frames,
-      swipe.width,
-      (id) => Boolean(pages.find((p) => p.id === id)?.applet),
-      (frame) => {
-        const index = order.indexOf(frame.id);
-        return index < 0 ? side * swipe.width : (index - targetIndex) * swipe.width;
-      },
-    );
+    const synced = withDeckPinnedSpring(frames, swipe.width, swipe.isApplet, (frame) => {
+      const index = order.indexOf(frame.id);
+      return index < 0 ? side * swipe.width : pageDistance(order, targetIndex, index, swipe.stride);
+    });
     await this.motion.spring(synced.frames, synced.destination);
     if (this.generation !== swipe.generation) {
       return;
@@ -275,219 +331,17 @@ export class Pager {
       return;
     }
     this.motion.cancel();
+    this.swipe = null;
     this.busy = false;
     this.expected = null;
     this.host.onSettled();
   }
+
   private yielded() {
+    const sourceId = this.swipe?.sourceId;
+    this.swipe = null;
     this.busy = false;
-    this.frames = this.activeFrames(this.swipe?.sourceId);
+    this.frames = this.activeFrames(sourceId);
     this.host.onChanged();
-  }
-
-  pointerDown = (event: PointerEvent) => {
-    const target = event.target;
-    if (!(target instanceof Element) || !event.isPrimary || event.button !== 0) {
-      return;
-    }
-    // Gap overlays are absent while pages settle; the actual empty surface can still start a swipe.
-    const gap =
-      !!target.closest('.dashboard-drag-gap') ||
-      (this.busy &&
-        !this.session &&
-        !target.closest(`${INTERACTIVE}, [data-applet-input], .dashboard-page-dots`));
-    const appletInput = target.closest('[data-applet-input="scene"], [data-applet-input="slot"]');
-    if (!gap && (!appletInput || target.closest(INTERACTIVE))) {
-      return;
-    }
-    const mode = this.pressMode();
-    if (mode === 'window' && gap && this.host.canDragWindow()) {
-      event.preventDefault();
-      this.host.startWindowDrag(event.pointerType);
-    }
-    if (mode !== 'swipe') {
-      return;
-    }
-    if (gap) {
-      event.preventDefault();
-    }
-    if (this.session) {
-      this.cancelToCurrent();
-    }
-    this.begin();
-
-    const session: Session = {
-      pointerId: event.pointerId,
-      pointerType: event.pointerType,
-      startX: event.clientX,
-      startY: event.clientY,
-      latestX: event.clientX,
-      latestY: event.clientY,
-      source: gap ? 'gap' : 'applet-input',
-      mode: 'pending',
-      frame: null,
-    };
-    this.session = session;
-    if (gap && this.host.canDragWindow()) {
-      session.hold = setTimeout(() => this.dragWindow(session), WINDOW_DRAG_HOLD_MS);
-    }
-    window.addEventListener('pointermove', this.onMove, true);
-    window.addEventListener('pointerup', this.onUp, true);
-    window.addEventListener('pointercancel', this.onCancel, true);
-    window.addEventListener('pointerdown', this.onNewPointerDown, true);
-    window.addEventListener('blur', this.onBlur);
-    this.host.shell().addEventListener('lostpointercapture', this.onLostCapture);
-    if (gap) {
-      try {
-        this.host.shell().setPointerCapture(event.pointerId);
-      } catch {
-        // The window capture listeners also complete the pointer session.
-      }
-    }
-  };
-
-  private clear(session: Session, release = true) {
-    if (this.session !== session) {
-      return false;
-    }
-    this.session = null;
-    clearTimeout(session.hold);
-    if (session.frame !== null) {
-      cancelAnimationFrame(session.frame);
-    }
-    session.frame = null;
-    window.removeEventListener('pointermove', this.onMove, true);
-    window.removeEventListener('pointerup', this.onUp, true);
-    window.removeEventListener('pointercancel', this.onCancel, true);
-    window.removeEventListener('pointerdown', this.onNewPointerDown, true);
-    window.removeEventListener('blur', this.onBlur);
-    this.host.shell().removeEventListener('lostpointercapture', this.onLostCapture);
-    if (release) {
-      try {
-        if (this.host.shell().hasPointerCapture(session.pointerId)) {
-          this.host.shell().releasePointerCapture(session.pointerId);
-        }
-      } catch {
-        // The window listeners also cover engines without pointer capture.
-      }
-    }
-    return true;
-  }
-
-  private dragWindow(session: Session) {
-    if (this.session !== session || !this.host.canDragWindow()) {
-      return;
-    }
-    this.clear(session);
-    this.yielded();
-    this.host.startWindowDrag(session.pointerType);
-  }
-
-  /** The first decisive movement picks the gesture: horizontal swipes pages, vertical drags or yields. */
-  private lockIntent(session: Session, mode: 'horizontal' | 'vertical') {
-    clearTimeout(session.hold);
-    session.hold = undefined;
-    session.mode = mode;
-    if (mode === 'vertical') {
-      if (session.source === 'applet-input') {
-        if (this.clear(session, false)) {
-          this.yielded();
-        }
-      } else if (this.host.canDragWindow()) {
-        this.dragWindow(session);
-      } else {
-        this.cancelToCurrent();
-      }
-      return;
-    }
-    if (session.source === 'applet-input') {
-      try {
-        this.host.shell().setPointerCapture(session.pointerId);
-      } catch {
-        // Window capture listeners still track the horizontal swipe.
-      }
-    }
-    this.paint(session.latestX - session.startX);
-  }
-
-  private onMove = (event: PointerEvent) => {
-    const session = this.session;
-    if (!session || session.pointerId !== event.pointerId) {
-      return;
-    }
-    session.latestX = event.clientX;
-    session.latestY = event.clientY;
-    const dx = session.latestX - session.startX;
-    const dy = session.latestY - session.startY;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) >= 1) {
-      clearTimeout(session.hold);
-      session.hold = undefined;
-    }
-    if (session.mode === 'pending') {
-      const intent = pageSwipeIntent(dx, dy);
-      if (intent !== 'pending') {
-        this.lockIntent(session, intent);
-      }
-    }
-    if (this.session === session && session.mode === 'horizontal') {
-      if (event.cancelable) {
-        event.preventDefault();
-      }
-      session.frame ??= requestAnimationFrame(() => {
-        session.frame = null;
-        if (this.session === session) {
-          this.paint(session.latestX - session.startX);
-        }
-      });
-    }
-  };
-
-  private onUp = (event: PointerEvent) => {
-    const session = this.session;
-    if (session?.pointerId === event.pointerId) {
-      session.latestX = event.clientX;
-      session.latestY = event.clientY;
-      this.finish(session, false);
-    }
-  };
-
-  private onCancel = (event: PointerEvent) => {
-    const session = this.session;
-    if (session?.pointerId === event.pointerId) {
-      this.finish(session, true);
-    }
-  };
-
-  private onLostCapture = (event: PointerEvent) => {
-    const session = this.session;
-    if (event.target === this.host.shell() && session?.pointerId === event.pointerId) {
-      this.finish(session, true);
-    }
-  };
-
-  private onBlur = () => {
-    this.cancelToCurrent();
-  };
-
-  private onNewPointerDown = (event: PointerEvent) => {
-    if (this.session && this.session.pointerId !== event.pointerId) {
-      this.cancelToCurrent();
-    }
-  };
-
-  private finish(session: Session, cancelled: boolean) {
-    if (session.source === 'applet-input' && session.mode === 'pending') {
-      if (this.clear(session, false)) {
-        this.yielded();
-      }
-      return;
-    }
-    const swiped = !cancelled && session.mode === 'horizontal';
-    const dx = session.latestX - session.startX;
-    if (swiped) {
-      this.paint(dx);
-    }
-    this.clear(session);
-    void this.release(swiped ? dx : null);
   }
 }

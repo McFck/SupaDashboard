@@ -6,6 +6,7 @@ import {
   appRequest,
   watchedKeys,
   appVariable,
+  formatAppVariableName,
   parseAppVariable,
   validAppVariable,
   watchedSelections,
@@ -277,6 +278,19 @@ describe('app conditions', () => {
     expect(appSlug('exe:C:/Apps/Толк.exe')).not.toBe(slug);
     expect(parseAppVariable(`app.${slug}.running`)).toEqual({ slug, field: 'running' });
     expect(parseWatched([state({ slug })])).toHaveLength(1);
+    expect(formatAppVariableName(`app.${slug}.display`)).toBe('контур.коннект · Display');
+    expect(
+      formatAppVariableName(
+        appVariable('brave', 'focused', { windows: 'all', title: '' }),
+        'Brave',
+      ),
+    ).toBe('Brave · In front (All windows)');
+    expect(
+      formatAppVariableName(
+        appVariable('brave', 'visible', { windows: 'title', title: 'Docs' }),
+        'Brave',
+      ),
+    ).toBe('Brave · Visible (Title: "Docs")');
   });
 
   it.each(['running', 'focused', 'minimized', 'visible'])(

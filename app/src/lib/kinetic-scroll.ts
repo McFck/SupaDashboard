@@ -87,6 +87,7 @@ export class KineticScroll {
     this.#viewport = viewport;
     this.#content = content;
     this.#host = host;
+    content.style.willChange = 'transform';
     this.#observer = new ResizeObserver(this.#measure);
     this.#observer.observe(viewport);
     this.#observer.observe(content);
@@ -118,6 +119,7 @@ export class KineticScroll {
   destroy() {
     cancelAnimationFrame(this.#frame);
     this.#observer.disconnect();
+    this.#content.style.willChange = '';
     this.#viewport.removeEventListener('pointerdown', this.#down);
     this.#viewport.removeEventListener('pointermove', this.#move);
     this.#viewport.removeEventListener('pointerup', this.#up);
@@ -219,8 +221,17 @@ export class KineticScroll {
         this.#host.onRest();
         return;
       }
-      motion = this.#beginDrag(event.pointerId, motion.along, motion.t);
+      const current = this.#pointer(event);
+      const now = performance.now();
+      const delta = current - motion.along;
+      // Strip the drag threshold so crossing it starts from the current pose instead of jumping by the threshold.
+      const origin = motion.along + Math.sign(delta) * this.#dragThreshold;
+      const startTime = current === origin ? now : Math.max(motion.t, now - 16);
+      motion = this.#beginDrag(event.pointerId, origin, startTime);
       this.#motion = motion;
+      if (current === origin) {
+        return;
+      }
     }
     if (motion.kind !== 'drag' || motion.pointerId !== event.pointerId) {
       return;
@@ -276,7 +287,7 @@ export class KineticScroll {
     const now = performance.now();
     // A finger that stopped before lifting throws nothing.
     const thrown =
-      !fling || now - last.t > 50 || last.t === first.t
+      !fling || now - last.t > 80 || last.t === first.t
         ? 0
         : (last.y - first.y) / (last.t - first.t);
     const v = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, thrown));
@@ -285,7 +296,7 @@ export class KineticScroll {
     if (this.#clamp(last.y) !== last.y) {
       this.#spring(this.#clamp(last.y), BOUNCE_W, true, v);
     } else if (Math.abs(v) > REST_SPEED) {
-      this.#motion = { kind: 'decay', y0: last.y, v0: v, t0: now };
+      this.#motion = { kind: 'decay', y0: last.y, v0: v, t0: this.#frameTime() };
       this.#frame = requestAnimationFrame(this.#step);
     } else if (this.#snapped(last.y) !== last.y) {
       this.#spring(this.#snapped(last.y), BOUNCE_W, true, 0);
@@ -293,6 +304,11 @@ export class KineticScroll {
       this.#motion = { kind: 'idle' };
       this.#host.onRest();
     }
+  }
+
+  #frameTime() {
+    const frame = document.timeline?.currentTime;
+    return typeof frame === 'number' ? frame : performance.now();
   }
 
   #wheel = (event: WheelEvent) => {
@@ -311,9 +327,7 @@ export class KineticScroll {
     this.#host.onInput();
     // An ease-out, not a spring: it moves at full speed on the first frame, as native smooth scrolling does. It
     // starts at the last frame's time, so the next frame shows a full frame of progress.
-    const frame = document.timeline.currentTime;
-    const t0 = typeof frame === 'number' ? frame : performance.now();
-    this.#motion = { kind: 'wheel', target, x0: this.#y - target, t0 };
+    this.#motion = { kind: 'wheel', target, x0: this.#y - target, t0: this.#frameTime() };
     cancelAnimationFrame(this.#frame);
     this.#frame = requestAnimationFrame(this.#step);
   };
@@ -325,7 +339,7 @@ export class KineticScroll {
       target,
       x0: this.#y - target,
       v0,
-      t0: performance.now(),
+      t0: this.#frameTime(),
       w,
       user,
     };
@@ -335,7 +349,7 @@ export class KineticScroll {
 
   #velocity() {
     const motion = this.#motion;
-    const t = performance.now() - ('t0' in motion ? motion.t0 : 0);
+    const t = Math.max(0, this.#frameTime() - ('t0' in motion ? motion.t0 : 0));
     if (motion.kind === 'decay') {
       return motion.v0 * DECAY ** t;
     }

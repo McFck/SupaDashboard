@@ -57,7 +57,8 @@
   let bodyWidth = $state(0);
   let bodyHeight = $state(0);
   const visited = new SvelteSet<string>();
-  const canRender = $derived(editorPreview || parentVisible || pageRenderVisible);
+  // Keep pinned docks laid out while off-screen on an applet page so swiping back avoids a frame-1 layout storm.
+  const canRender = $derived(editorPreview || parentVisible || pageRenderVisible || pinned);
 
   const panelNodes = new Map<string, HTMLElement>();
 
@@ -185,7 +186,9 @@
     class:pointer-events-none={editorPreview}
   >
     {#if tabs.length === 0}
-      <div class="grid h-full w-full place-items-center text-xs text-muted-foreground">No tabs</div>
+      <div class="grid h-full w-full touch-none place-items-center text-xs text-muted-foreground">
+        No tabs
+      </div>
     {:else}
       {#each tabs as tab (tab.id)}
         {@const isActive = activeId === tab.id}
@@ -219,7 +222,7 @@
                   availableHeight={height}
                   fill={true}
                   visible={!scaled && isActive && parentVisible}
-                  pageRenderVisible={!scaled && isShown && pageRenderVisible && parentVisible}
+                  pageRenderVisible={!scaled && isShown && (pageRenderVisible || parentVisible)}
                   editorPreview={scaled || editorPreview}
                   editing={false}
                   onitemschange={() => false}
@@ -265,6 +268,7 @@
 
   .island-panel {
     contain: layout style;
+    touch-action: none;
   }
 
   .island-panel-animating {

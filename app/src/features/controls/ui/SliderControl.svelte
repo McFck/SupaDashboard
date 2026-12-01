@@ -145,6 +145,7 @@
 
 <div
   data-dashboard-tile
+  data-swipe-x="true"
   style:--accent={variant.color ?? '#8ea8f0'}
   class="relative h-full w-full"
 >

@@ -8,13 +8,20 @@
   import { Badge } from '$lib/components/ui/badge';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
-  import { Label } from '$lib/components/ui/label';
   import Choice from '../../plugins/ui/Choice.svelte';
   import { pluginInfo } from '../../plugins/lifecycle';
   import { runtimeView } from '../../../app/runtime/state';
-  import { parseVariableText, type VariableType, type VariableRecord } from '../variables';
+  import {
+    parseVariableText,
+    type VariableType,
+    type VariableRecord,
+    type VariableValue,
+  } from '../variables';
   import { confirm } from '$lib/components/ui/confirmation/confirm.svelte';
   import { runtimeCommands } from '../../../app/runtime/commands';
+  import { formatAppVariableName, parseAppVariable } from '../../apps/keys';
+  import { appKeyForSlug, appName } from '../../apps/picker.svelte';
+  import VariableCreateForm from './VariableCreateForm.svelte';
   import VariableRulesDialog from './VariableRulesDialog.svelte';
 
   const { requestRuntime } = runtimeCommands;
@@ -31,7 +38,7 @@
   };
 
   let query = $state('');
-  let createDraft = $state<{ name: string; type: VariableType; value: string } | null>(null);
+  let creating = $state(false);
   let rename = $state<{ id: string; draft: string } | null>(null);
   let renameInputEl = $state<HTMLInputElement | null>(null);
   let rulesId = $state<string | null>(null);
@@ -39,22 +46,28 @@
   let pending = $state<Record<string, boolean>>({});
   let errors = $state<Record<string, string>>({});
   const rulesRecord = $derived(rulesId ? $runtimeView.variables.records[rulesId] : undefined);
-  const typeOptions = [
-    { value: 'boolean', label: 'Boolean' },
-    { value: 'integer', label: 'Integer' },
-    { value: 'float', label: 'Float' },
-    { value: 'string', label: 'Text' },
-  ];
+  function displayName(record: VariableRecord) {
+    const parsed = parseAppVariable(record.definition.id);
+    if (!parsed) {
+      return record.definition.name;
+    }
+    const key = appKeyForSlug(parsed.slug);
+    return (
+      formatAppVariableName(record.definition.id, key ? appName(key) : undefined) ??
+      record.definition.name
+    );
+  }
+
   const records = $derived(
     Object.values($runtimeView.variables.records).sort((a, b) =>
-      a.definition.name.localeCompare(b.definition.name, undefined, { sensitivity: 'base' }),
+      displayName(a).localeCompare(displayName(b), undefined, { sensitivity: 'base' }),
     ),
   );
   const filtered = $derived.by(() => {
     const term = query.trim().toLocaleLowerCase();
     return term
       ? records.filter((record) =>
-          `${record.definition.name} ${record.definition.type} ${record.definition.owner}`
+          `${displayName(record)} ${record.definition.name} ${record.definition.type} ${record.definition.owner}`
             .toLocaleLowerCase()
             .includes(term),
         )
@@ -75,8 +88,6 @@
     );
   }
 
-  const createDuplicate = $derived(createDraft ? hasNameConflict(createDraft.name) : false);
-
   function isEditable(record: VariableRecord) {
     return (
       record.definition.owner === 'user' &&
@@ -86,9 +97,6 @@
   }
   function textValue(record: VariableRecord) {
     return valueDrafts[record.definition.id] ?? String(record.value);
-  }
-  function initialFor(type: VariableType) {
-    return type === 'boolean' ? 'false' : type === 'string' ? '' : '0';
   }
   function markError(key: string, error: unknown) {
     errors = { ...errors, [key]: error instanceof Error ? error.message : 'Update failed' };
@@ -146,27 +154,16 @@
       valueDrafts = next;
     }
   }
-  async function createVariable() {
-    if (!createDraft) {
-      return;
+  async function createVariable(payload: {
+    name: string;
+    type: VariableType;
+    initialValue: VariableValue;
+  }) {
+    const created = await mutate('create', 'createVariable', payload);
+    if (created) {
+      creating = false;
     }
-    if (createDuplicate) {
-      markError('create', 'Variable name already exists');
-      return;
-    }
-    try {
-      const initialValue = parseVariableText(createDraft.type, createDraft.value);
-      const created = await mutate('create', 'createVariable', {
-        name: createDraft.name,
-        type: createDraft.type,
-        initialValue,
-      });
-      if (created) {
-        createDraft = null;
-      }
-    } catch (error) {
-      markError('create', error);
-    }
+    return created;
   }
   function beginRename(record: VariableRecord) {
     const id = record.definition.id;
@@ -235,87 +232,19 @@
         size="sm"
         variant="outline"
         onclick={() => {
-          createDraft = createDraft ? null : { name: '', type: 'string', value: '' };
+          creating = !creating;
           errors = {};
         }}><Plus /> New</Button
       >
     </div>
-    {#if createDraft}
-      <div class="grid gap-3 rounded-xl border border-border/60 bg-card/70 p-3 sm:grid-cols-2">
-        <div class="grid gap-1.5">
-          <Label for="new-variable-name">Name</Label><Input
-            id="new-variable-name"
-            aria-invalid={createDuplicate}
-            bind:value={createDraft.name}
-            onkeydown={(event) => {
-              if (event.key === 'Enter' && createDraft?.name.trim() && !createDuplicate) {
-                event.preventDefault();
-                void createVariable();
-              }
-            }}
-          />
-        </div>
-        <div class="grid gap-1.5">
-          <Label>Type</Label><Choice
-            value={createDraft.type}
-            options={typeOptions}
-            onchange={(value) => {
-              if (createDraft) {
-                const nextType = value as VariableType;
-                createDraft = {
-                  ...createDraft,
-                  type: nextType,
-                  value: initialFor(nextType),
-                };
-              }
-            }}
-          />
-        </div>
-        <div class="grid gap-1.5">
-          <Label for="new-variable-value">Initial value</Label>
-          {#if createDraft.type === 'boolean'}<Choice
-              value={createDraft.value || 'false'}
-              options={[
-                { value: 'false', label: 'False' },
-                { value: 'true', label: 'True' },
-              ]}
-              aria-label="Initial value"
-              onchange={(value) => {
-                if (createDraft) {
-                  createDraft.value = value;
-                }
-              }}
-            />
-          {:else}<Input
-              id="new-variable-value"
-              type={createDraft.type === 'string' ? 'text' : 'number'}
-              step={createDraft.type === 'integer' ? '1' : 'any'}
-              value={createDraft.value}
-              oninput={(event) => {
-                if (createDraft) {
-                  createDraft.value = event.currentTarget.value;
-                }
-              }}
-            />{/if}
-        </div>
-        <div class="flex items-end justify-end gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            onclick={() => (createDraft = null)}>Cancel</Button
-          >
-          <Button
-            size="sm"
-            onclick={createVariable}
-            disabled={!createDraft.name.trim() || createDuplicate || pending.create}>Create</Button
-          >
-        </div>
-        {#if createDuplicate || errors.create}<span
-            class="text-xs text-destructive sm:col-span-2"
-            aria-live="polite"
-            >{createDuplicate ? 'Variable name already exists' : errors.create}</span
-          >{/if}
-      </div>
+    {#if creating}
+      <VariableCreateForm
+        hasConflict={(name) => hasNameConflict(name)}
+        busy={Boolean(pending.create)}
+        error={errors.create}
+        oncreate={createVariable}
+        oncancel={() => (creating = false)}
+      />
     {/if}
   </div>
   <div class="min-h-0 flex-1 overflow-y-auto p-4 [scrollbar-gutter:stable]">
@@ -323,13 +252,14 @@
       <div class="grid gap-2">
         {#each filtered as record (record.definition.id)}
           {@const id = record.definition.id}
+          {@const label = displayName(record)}
           {@const editable = isEditable(record)}
           {@const error = errors[`value:${id}`] || errors[`name:${id}`] || errors[`delete:${id}`]}
           {@const owner = record.definition.owner}
           {@const provider = pluginInfo(owner)}
           {@const packageTitle = provider?.builtin ? undefined : provider?.title}
           <article
-            class="grid min-w-0 gap-3 rounded-xl border border-border/50 bg-card/70 px-3.5 py-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(160px,220px)_auto] lg:items-center"
+            class="grid min-w-0 gap-3 rounded-xl border border-border/50 bg-card/70 px-3.5 py-2.5 lg:grid-cols-[minmax(0,1fr)_minmax(140px,200px)_auto] lg:items-center"
           >
             <div class="grid min-w-0 gap-1">
               {#if rename?.id === id && editable}
@@ -355,8 +285,11 @@
                   }}
                 />
               {:else}
-                <div class="flex h-7 w-fit max-w-full items-center gap-1">
-                  <span class="min-w-0 truncate text-sm font-medium">{record.definition.name}</span>
+                <div class="flex h-7 min-w-0 items-center gap-1">
+                  <span
+                    class="min-w-0 truncate text-sm font-medium"
+                    title={label}>{label}</span
+                  >
                   {#if editable}
                     <Button
                       size="icon-sm"
@@ -425,11 +358,12 @@
                 {/if}
               </div>
             {:else}
-              <span class="min-w-0 truncate font-mono text-xs text-muted-foreground"
-                >{String(record.value)}</span
+              <span
+                class="min-w-0 truncate font-mono text-xs text-muted-foreground"
+                title={String(record.value)}>{String(record.value) || '—'}</span
               >
             {/if}
-            <div class="flex items-center gap-1 lg:justify-end">
+            <div class="flex shrink-0 items-center gap-1 lg:justify-end">
               {#if editable}
                 <Button
                   size="icon-sm"
@@ -447,7 +381,8 @@
                   disabled={pending[`delete:${id}`]}
                   onclick={() => remove(record)}><Trash2 /></Button
                 >
-              {:else}<span class="text-xs text-muted-foreground">Read only</span>{/if}
+              {:else}<span class="whitespace-nowrap text-xs text-muted-foreground">Read only</span
+                >{/if}
             </div>
             {#if error}
               <span

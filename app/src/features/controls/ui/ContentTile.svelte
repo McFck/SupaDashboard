@@ -37,6 +37,12 @@
   // Pose a settling pull was interrupted at; a new pull continues from there instead of jumping.
   let base = $state({ x: 0, y: 0 });
   const tile = new ControlTile({ control: () => control, itemId: () => itemId });
+  const pullBindings = $derived(
+    pullBindingsFor(control, tile.current, controlTriggers(control.type)),
+  );
+  const hasHorizontalSwipe = $derived(
+    passThrough || Boolean(pullBindings.swipeLeft || pullBindings.swipeRight),
+  );
 
   const translate = $derived(
     pull && !settling
@@ -98,6 +104,7 @@
 
 <div
   data-content-tile
+  data-swipe-x={hasHorizontalSwipe ? 'true' : undefined}
   data-page-id={pageId}
   data-page-visible={pageVisible}
   class="relative h-full w-full min-h-0 min-w-0"

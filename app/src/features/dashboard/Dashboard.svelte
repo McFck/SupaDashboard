@@ -66,6 +66,7 @@
   const pager = new Pager({
     shell: () => shell,
     viewport: () => pageHost,
+    deckWidth: () => pageHostWidth * (1 - (deckInsets.left + deckInsets.right) / 100),
     pages: () => pagerPages,
     pageId: () => page.id,
     fullscreen: () => dashboard.appliedFullscreen,
@@ -152,8 +153,9 @@
     }
   });
 
-  // Width can change when a persistent dock or the window resizes.
+  // Width or horizontal deck insets can change when a dock or the window resizes.
   $effect(() => {
+    void [deckInsets.left, deckInsets.right];
     if (pageHostWidth > 0) {
       untrack(() => pager.resize());
     }
@@ -259,7 +261,7 @@
                   <AppletHost
                     applet={appletFor(framePage)}
                     page={framePage}
-                    visible={frame.active}
+                    visible={frame.active && (!framePage.applet || !pager.busy)}
                     pageRenderVisible={frame.mediaVisible}
                   />
                 </div>

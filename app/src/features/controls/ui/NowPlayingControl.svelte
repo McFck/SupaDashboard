@@ -112,6 +112,8 @@
   const label = $derived(
     [control.name || 'Now playing', frame.view.title, frame.view.artist].filter(Boolean).join(', '),
   );
+  const pullBindings = $derived(pullBindingsFor(control, tile.current));
+  const hasHorizontalSwipe = $derived(Boolean(pullBindings.swipeLeft || pullBindings.swipeRight));
   let shown: Frame<TrackView> | undefined;
   const motion = new NowPlayingMotion<TrackView>({
     face: () => face,
@@ -212,6 +214,7 @@
 
 <div
   data-content-tile
+  data-swipe-x={hasHorizontalSwipe ? 'true' : undefined}
   data-page-id={pageId}
   data-page-visible={pageVisible}
   class="relative h-full w-full min-h-0 min-w-0"

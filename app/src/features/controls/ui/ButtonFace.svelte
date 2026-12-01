@@ -65,10 +65,10 @@
       {/each}
     </span>
     <span
-      class="ink grid justify-items-center"
+      class="ink absolute left-1/2 top-1/2 grid justify-items-center"
       style:font-size="{diagonal.size}px"
       style:line-height={LINE_HEIGHT}
-      style:transform="rotate({diagonal.degrees}deg)"
+      style:transform="translate(-50%, -50%) rotate({diagonal.degrees}deg)"
     >
       {#each diagonal.lines as [from, to], line (line)}
         <span class="diagonal">{words.slice(from, to).join(' ')}</span>

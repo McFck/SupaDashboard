@@ -62,10 +62,12 @@
 
 <div
   role="presentation"
-  data-island-header
+  data-island-header={showTabs ? 'tabs' : 'title'}
+  data-swipe-x={showTabs ? 'true' : undefined}
   class="island-header flex shrink-0 items-center gap-2.5 px-3 py-2 {bottom
     ? 'border-t'
     : 'border-b'}"
+  class:touch-none={!showTabs}
   onpointerdown={(event) => strip.headerPointerDown(event)}
   onpointerup={(event) => strip.headerPointerUp(event)}
   onpointercancel={() => strip.headerPointerCancel()}

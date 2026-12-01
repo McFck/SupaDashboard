@@ -43,6 +43,8 @@
   );
   const accent = $derived(resolvedPresentation.view.color ?? tile.variant.color ?? '#67c9eb');
   const faceLabelHidden = $derived(!buttonLabelVisible(width || pixelWidth, height || pixelHeight));
+  const pullBindings = $derived(pullBindingsFor(control, current));
+  const hasHorizontalSwipe = $derived(Boolean(pullBindings.swipeLeft || pullBindings.swipeRight));
   function presentationFor(view: Variant): TilePresentation {
     const index = control.variants.indexOf(view);
     // Same key for the same state wherever it renders, so a committed pull never crossfades a face into itself.
@@ -57,6 +59,7 @@
 
 <button
   data-dashboard-tile
+  data-swipe-x={hasHorizontalSwipe ? 'true' : undefined}
   data-face-label-hidden={faceLabelHidden}
   bind:clientWidth={width}
   bind:clientHeight={height}
@@ -65,7 +68,7 @@
     onTrigger,
     captureTrigger: tile.capture,
     enabled: !pressFeedbackDisabled,
-    pullBindings: () => pullBindingsFor(control, current),
+    pullBindings: () => pullBindings,
     onStart: () => content?.beginPull(),
     onPull: (p) => {
       pull = p;

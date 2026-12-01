@@ -99,6 +99,14 @@ export class PageMotion {
     };
   };
 
+  /** Direct DOM transform write during a finger drag so pointermove frames skip reactive diffs. */
+  setTransform(id: string, offset: number) {
+    const node = this.nodes.get(id);
+    if (node) {
+      node.style.transform = pageOffset(offset);
+    }
+  }
+
   /** The rendered pose, including a spring that a new swipe is about to interrupt. */
   offsetOf(id: string) {
     const node = this.nodes.get(id);

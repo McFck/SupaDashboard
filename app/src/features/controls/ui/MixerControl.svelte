@@ -78,6 +78,7 @@
 
 <div
   data-dashboard-tile
+  data-swipe-x="true"
   style:--accent={accent}
   class="relative h-full w-full"
 >

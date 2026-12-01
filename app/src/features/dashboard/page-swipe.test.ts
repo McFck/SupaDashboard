@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pageSwipe } from './page-swipe';
+import { pageDistance, pageSwipe, restingFrames, swipeFrames } from './page-swipe';
 
 describe('page swipe intent', () => {
   it('moves at most one page and respects page bounds', () => {
@@ -24,5 +24,31 @@ describe('page swipe intent', () => {
         expect(swipe.targetIndex).toBe(swipe.neighborIndex);
       }
     }
+  });
+
+  it('uses narrower deck-to-deck stride and full viewport stride across applet boundaries', () => {
+    const order = ['casual', 'web', 'subway'];
+    const stride = (a: string, b: string) => (a === 'subway' || b === 'subway' ? 1000 : 700);
+    const rest = restingFrames(order, 'web', stride);
+    expect(rest.map((f) => [f.id, f.offset])).toEqual([
+      ['casual', -700],
+      ['web', 0],
+      ['subway', 1000],
+    ]);
+    // Overshoot toward deck clamps at deckWidth; overshoot toward applet clamps at viewport width.
+    const toDeck = swipeFrames(order, 1, stride, 900).frames;
+    expect(toDeck.map((f) => [f.id, f.offset])).toEqual([
+      ['casual', 0],
+      ['web', 700],
+      ['subway', 1700],
+    ]);
+    const toApplet = swipeFrames(order, 1, stride, -1200).frames;
+    expect(toApplet.map((f) => [f.id, f.offset])).toEqual([
+      ['casual', -1700],
+      ['web', -1000],
+      ['subway', 0],
+    ]);
+    expect(pageDistance(order, 2, 0, stride)).toBe(-1700);
+    expect(pageDistance(order, 0, 2, stride)).toBe(1700);
   });
 });

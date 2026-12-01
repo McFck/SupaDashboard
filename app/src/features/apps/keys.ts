@@ -141,6 +141,51 @@ export function appLabel(key: string) {
   return key.startsWith('exe:') ? (name.split(/[\\/]/).pop() ?? name).replace(/\.exe$/i, '') : name;
 }
 
+function decodeAppSlug(slug: string): string {
+  if (!slug.startsWith('u_') || slug.length <= 2 || (slug.length - 2) % 2 !== 0) {
+    return slug;
+  }
+  const hex = slug.slice(2);
+  if (!/^[0-9a-f]+$/i.test(hex)) {
+    return slug;
+  }
+  try {
+    const bytes = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    }
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return slug;
+  }
+}
+
+function selectionLabel(selection: WindowSelection): string {
+  if (selection.windows === 'main') {
+    return 'Main window';
+  }
+  if (selection.windows === 'all') {
+    return 'All windows';
+  }
+  if (selection.windows === 'window') {
+    return selection.title;
+  }
+  return `Title: "${selection.title}"`;
+}
+
+/** Readable display label for a `app.<slug>.<state>[@...]` variable id. */
+export function formatAppVariableName(id: string, resolvedAppName?: string): string | undefined {
+  const parsed = parseAppVariable(id);
+  if (!parsed) {
+    return undefined;
+  }
+  const app = resolvedAppName?.trim() || decodeAppSlug(parsed.slug);
+  const state = APP_STATES.find((entry) => entry.value === parsed.field)?.label ?? parsed.field;
+  return parsed.selection
+    ? `${app} · ${state} (${selectionLabel(parsed.selection)})`
+    : `${app} · ${state}`;
+}
+
 export function appRequest(op: AppOp, args: Record<string, unknown>): AppRequest {
   if (!isAppKey(args.app)) {
     throw new Error('Choose an app');

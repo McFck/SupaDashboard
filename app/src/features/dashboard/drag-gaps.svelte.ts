@@ -2,7 +2,7 @@
 // control and chrome element, recomputed whenever any of those moves or resizes.
 import { complementRectangles } from './gap-geometry';
 import type { Geometry } from '../display/geometry';
-import { INTERACTIVE } from './pager.svelte';
+import { INTERACTIVE } from './pager-pointer';
 
 const EXCLUDED = `[data-applet-input], .tile, ${INTERACTIVE}`;
 const CHROME =
