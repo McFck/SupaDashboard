@@ -2,12 +2,20 @@
 // variable, switches/restores an optional compact page, and drives the native DisplayController.
 import type { EventAncestry } from '../plugins/contracts';
 import type { VariableStore } from '../automation/variables';
+import { appRequest, type AppRequest } from '../apps/keys';
 import type { PageController } from '../layout/page-controller';
 import type { Page } from '../settings/schema';
 import { settings } from '../settings/state.svelte';
 import { currentRuntime, type RuntimeSession } from '../../app/runtime/session.svelte';
+import { runAppCommand } from '../../platform/apps';
 import { activeDisplaySplit, applyDisplaySplit } from './display';
-import { nextSplitState, parseSplitAction, type ActiveSplit, type SplitSpec } from './split';
+import {
+  nextSplitState,
+  parseSplitAction,
+  sameSplit,
+  type ActiveSplit,
+  type SplitSpec,
+} from './split';
 
 export type SplitHost = {
   isOwner(): boolean;
@@ -16,11 +24,43 @@ export type SplitHost = {
   variables: VariableStore;
   applyDisplay(spec: SplitSpec | null): Promise<ActiveSplit | null | undefined>;
   readDisplaySplit(): ActiveSplit | null | undefined;
+  runApp(request: AppRequest): Promise<void>;
 };
+
+type SplitCompanion = {
+  app: string;
+  windows: NonNullable<AppRequest['windows']>;
+  title: string;
+};
+
+function parseCompanion(args: Record<string, unknown>): SplitCompanion | undefined {
+  if (
+    args.app === undefined ||
+    args.app === '' ||
+    (typeof args.app === 'string' && !args.app.trim())
+  ) {
+    return undefined;
+  }
+  const request = appRequest('focus', {
+    app: args.app,
+    windows: args.windows,
+    window: args.window,
+    title: args.title,
+  });
+  return {
+    app: request.app,
+    windows: request.windows ?? 'all',
+    title: request.title ?? '',
+  };
+}
+
+const sameCompanion = (a: SplitCompanion | undefined, b: SplitCompanion | undefined) =>
+  (!a && !b) || (!!a && !!b && a.app === b.app && a.windows === b.windows && a.title === b.title);
 
 export class SplitController {
   private spec: SplitSpec | null = null;
   private monitor: string | null = null;
+  private companion: SplitCompanion | undefined;
   private returnPage: string | undefined;
   private chain: Promise<unknown> = Promise.resolve();
 
@@ -48,46 +88,106 @@ export class SplitController {
       throw new Error('Display split runtime is unavailable');
     }
     const action = parseSplitAction(args);
+    const companion = action.mode === 'exit' ? undefined : parseCompanion(args);
+    const switchingCompanion =
+      action.mode === 'toggle' &&
+      !!companion &&
+      sameSplit(this.spec, action.spec) &&
+      !sameCompanion(this.companion, companion);
     const next =
-      action.mode === 'exit' ? null : nextSplitState(this.spec, action.mode, action.spec);
-    const wasSplit = this.spec !== null;
-    const requestedPage = action.mode === 'exit' ? undefined : action.page;
-    const validPage =
-      requestedPage &&
-      this.host.getPages().some((page) => !page.island && page.id === requestedPage)
-        ? requestedPage
-        : undefined;
-
+      action.mode === 'exit'
+        ? null
+        : switchingCompanion
+          ? action.spec
+          : nextSplitState(this.spec, action.mode, action.spec);
     if (next) {
-      const applied = await this.host.applyDisplay(next);
-      // Outside Tauri `applyDisplay` returns `undefined`; an explicit `null` means native placement failed.
-      if (applied === null) {
-        throw new Error('Could not split dashboard');
-      }
-      this.spec = next;
-      this.monitor = applied ? applied.monitor : null;
-      if (validPage) {
-        if (!wasSplit) {
-          this.returnPage = this.host.pages.activePage;
-        }
-        this.host.pages.change(validPage, 'action', ancestry, { pushHistory: false });
-      }
-      this.syncVariable(true);
+      const page = action.mode === 'exit' ? undefined : this.validPage(action.page);
+      await this.enter(next, page, companion, ancestry);
       return;
     }
+    await this.exit(ancestry);
+  }
 
-    const restorePage = this.returnPage;
+  private async enter(
+    next: SplitSpec,
+    page: string | undefined,
+    companion: SplitCompanion | undefined,
+    ancestry?: EventAncestry,
+  ) {
+    const wasSplit = this.spec !== null;
+    const prevSpec = this.spec;
+    const prevCompanion = this.companion;
+    const applied = await this.host.applyDisplay(next);
+    // Outside Tauri `applyDisplay` returns `undefined`; an explicit `null` means native placement failed.
+    if (applied === null) {
+      throw new Error('Could not split dashboard');
+    }
+    const active: ActiveSplit = applied ?? { ...next, monitor: null };
+    const beforePage = this.host.pages.activePage;
+    const prevReturnPage = this.returnPage;
+    this.spec = next;
+    this.monitor = active.monitor;
+    if (page) {
+      if (!wasSplit) {
+        this.returnPage = beforePage;
+      }
+      this.host.pages.change(page, 'action', ancestry, { pushHistory: false });
+    }
+    this.syncVariable(true);
+    if (!companion) {
+      this.companion = sameSplit(prevSpec, next) ? prevCompanion : undefined;
+      return;
+    }
+    try {
+      await this.host.runApp(
+        appRequest(
+          'focus',
+          {
+            app: companion.app,
+            windows: companion.windows,
+            window: companion.windows === 'window' ? companion.title : undefined,
+            title: companion.windows === 'title' ? companion.title : undefined,
+            position: 'beside',
+          },
+          active,
+        ),
+      );
+      this.companion = companion;
+    } catch (error) {
+      if (!wasSplit) {
+        await this.host.applyDisplay(null).catch(() => undefined);
+        this.spec = null;
+        this.monitor = null;
+        this.companion = undefined;
+        this.returnPage = prevReturnPage;
+        if (page && this.validPage(beforePage)) {
+          this.host.pages.change(beforePage, 'action', ancestry, { pushHistory: false });
+        }
+        this.syncVariable(false);
+      } else {
+        this.companion = sameSplit(prevSpec, next) ? prevCompanion : undefined;
+      }
+      throw error;
+    }
+  }
+
+  private async exit(ancestry?: EventAncestry) {
+    const restorePage = this.validPage(this.returnPage);
     await this.host.applyDisplay(null);
     this.spec = null;
     this.monitor = null;
+    this.companion = undefined;
     this.returnPage = undefined;
-    if (
-      restorePage &&
-      this.host.getPages().some((page) => !page.island && page.id === restorePage)
-    ) {
+    if (restorePage) {
       this.host.pages.change(restorePage, 'action', ancestry, { pushHistory: false });
     }
     this.syncVariable(false);
+  }
+
+  private validPage(id: string | undefined) {
+    return id && this.host.getPages().some((page) => !page.island && page.id === id)
+      ? id
+      : undefined;
   }
 
   private syncVariable(active: boolean) {
@@ -112,6 +212,7 @@ export function splitForSession(runtime: RuntimeSession): SplitController {
       variables: runtime.variables,
       applyDisplay: applyDisplaySplit,
       readDisplaySplit: activeDisplaySplit,
+      runApp: runAppCommand,
     });
     controllers.set(runtime, controller);
   }

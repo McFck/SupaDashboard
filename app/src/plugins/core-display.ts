@@ -1,5 +1,8 @@
 import type { ActionContext, Param, PluginApi } from '../features/plugins/contracts';
 import { ActionFailure } from '../features/automation/action-failure';
+import { isAppKey } from '../features/apps/keys';
+import { appParam } from '../features/apps/picker.svelte';
+import { titleParam, windowParam, windowsParam } from '../features/apps/window-params';
 import { currentRuntime } from '../app/runtime/session.svelte';
 import { splitForSession } from '../features/display/split-controller';
 import { settings } from '../features/settings/state.svelte';
@@ -62,6 +65,26 @@ const pageParam: Param = {
   visible: (args) => args.mode !== 'exit',
 };
 
+const splitAppParam: Param = {
+  ...appParam,
+  visible: (args) => args.mode !== 'exit',
+};
+
+const splitWindowsParam: Param = {
+  ...windowsParam,
+  visible: (args) => args.mode !== 'exit' && isAppKey(args.app),
+};
+
+const splitWindowParam: Param = {
+  ...windowParam,
+  visible: (args) => args.mode !== 'exit' && isAppKey(args.app) && args.windows === 'window',
+};
+
+const splitTitleParam: Param = {
+  ...titleParam,
+  visible: (args) => args.mode !== 'exit' && isAppKey(args.app) && args.windows === 'title',
+};
+
 function splitRuntime(context: ActionContext | undefined) {
   const runtime = currentRuntime();
   if (!context || context.signal.aborted || !runtime?.isOwner) {
@@ -74,7 +97,16 @@ export function registerCoreDisplay(api: PluginApi) {
   api.registerAction({
     id: 'display.split',
     title: 'Split dashboard',
-    params: [modeParam, sideParam, sizeParam, pageParam],
+    params: [
+      modeParam,
+      sideParam,
+      sizeParam,
+      pageParam,
+      splitAppParam,
+      splitWindowsParam,
+      splitWindowParam,
+      splitTitleParam,
+    ],
     bindableVariable: () => 'display.split',
     run: async (args, context) => {
       const runtime = splitRuntime(context);
@@ -82,7 +114,11 @@ export function registerCoreDisplay(api: PluginApi) {
         await splitForSession(runtime).run(args, context?.eventAncestry);
       } catch (error) {
         throw new ActionFailure(
-          error instanceof Error ? error.message : 'Could not split dashboard',
+          typeof error === 'string'
+            ? error
+            : error instanceof Error
+              ? error.message
+              : 'Could not split dashboard',
         );
       }
     },

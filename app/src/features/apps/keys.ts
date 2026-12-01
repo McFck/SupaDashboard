@@ -273,7 +273,10 @@ export function usedApps(controls: readonly ControlConfig[]): string[] {
     }
     if (control.scenario) {
       walkSteps(control.scenario, (step) => {
-        if (step.kind === 'action' && step.action.id.startsWith('app.')) {
+        if (
+          step.kind === 'action' &&
+          (step.action.id.startsWith('app.') || step.action.id === 'display.split')
+        ) {
           const app = step.action.args?.app;
           if (isAppKey(app)) {
             used.add(app);

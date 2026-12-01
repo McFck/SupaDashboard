@@ -129,8 +129,22 @@ describe('app requests', () => {
         },
       ],
     });
-    expect(watchedKeys([control], ['aumid:Chat', 'exe:C:/x.exe', 'junk'])).toEqual([
+    const splitControl = normalizeControl({
+      id: 's',
+      name: 'S',
+      type: 'button',
+      variants: [
+        {
+          label: '',
+          icon: '',
+          color: '#fff',
+          action: { id: 'display.split', args: { side: 'right', app: 'exe:C:/Apps/Brave.exe' } },
+        },
+      ],
+    });
+    expect(watchedKeys([control, splitControl], ['aumid:Chat', 'exe:C:/x.exe', 'junk'])).toEqual([
       'aumid:Chat',
+      'exe:C:/Apps/Brave.exe',
       'exe:C:/x.exe',
     ]);
   });

@@ -143,6 +143,7 @@ describe('SplitController', () => {
       live = spec ? { ...spec, monitor: '\\\\?\\display#edge' } : null;
       return live;
     });
+    const runApp = vi.fn(async () => {});
     const controller = new SplitController({
       isOwner: () => true,
       pages,
@@ -150,8 +151,9 @@ describe('SplitController', () => {
       variables,
       applyDisplay,
       readDisplaySplit: () => live,
+      runApp,
     });
-    return { deck, variables, pages, applyDisplay, controller };
+    return { deck, variables, pages, applyDisplay, runApp, controller };
   }
 
   it('toggles split on and off, switches sides cleanly, syncs display.split and restores the prior page', async () => {
@@ -197,6 +199,92 @@ describe('SplitController', () => {
     await expect(
       controller.run({ mode: 'enter', side: 'right', size: '40', page: 'compact' }),
     ).rejects.toThrow('Could not split dashboard');
+    expect(controller.active()).toBeNull();
+    expect(variables.getValue('display.split')).toBe(false);
+    expect(pages.activePage).toBe('home');
+  });
+
+  it('snaps a chosen companion app beside the dashboard, switches apps without exiting split, and rolls back on failure', async () => {
+    const { pages, variables, applyDisplay, runApp, controller } = fixture();
+
+    // Invalid companion app/window selection fails before moving the dashboard.
+    await expect(
+      controller.run({ mode: 'toggle', side: 'right', size: '35', app: 'not-an-app' }),
+    ).rejects.toThrow('Choose an app');
+    await expect(
+      controller.run({
+        mode: 'toggle',
+        side: 'right',
+        size: '35',
+        app: 'exe:C:/Apps/Brave.exe',
+        windows: 'window',
+        window: '',
+      }),
+    ).rejects.toThrow('Choose a window');
+    expect(applyDisplay).not.toHaveBeenCalled();
+
+    // Entering split with an app snaps it into the opposite companion region.
+    await controller.run({
+      mode: 'toggle',
+      side: 'right',
+      size: '35',
+      page: 'compact',
+      app: 'exe:C:/Apps/Brave.exe',
+      windows: 'title',
+      title: 'Docs',
+    });
+    expect(runApp).toHaveBeenLastCalledWith({
+      op: 'focus',
+      app: 'exe:C:/Apps/Brave.exe',
+      windows: 'title',
+      title: 'Docs',
+      display: '\\\\?\\display#edge',
+      position: 'left',
+      splitSize: 65,
+    });
+    expect(variables.getValue('display.split')).toBe(true);
+    expect(pages.activePage).toBe('compact');
+
+    // Toggling the same side/size with a different app replaces the companion instead of exiting split.
+    await controller.run({
+      mode: 'toggle',
+      side: 'right',
+      size: '35',
+      app: 'aumid:Discord',
+    });
+    expect(runApp).toHaveBeenLastCalledWith({
+      op: 'focus',
+      app: 'aumid:Discord',
+      windows: 'all',
+      title: '',
+      display: '\\\\?\\display#edge',
+      position: 'left',
+      splitSize: 65,
+    });
+    expect(variables.getValue('display.split')).toBe(true);
+
+    // Toggling the same app again exits split and restores the dashboard and return page.
+    await controller.run({
+      mode: 'toggle',
+      side: 'right',
+      size: '35',
+      app: 'aumid:Discord',
+    });
+    expect(controller.active()).toBeNull();
+    expect(variables.getValue('display.split')).toBe(false);
+    expect(pages.activePage).toBe('home');
+
+    // Failing to snap the companion app on initial split rolls the dashboard back cleanly.
+    runApp.mockRejectedValueOnce(new Error('No matching window for Brave'));
+    await expect(
+      controller.run({
+        mode: 'toggle',
+        side: 'right',
+        size: '35',
+        page: 'compact',
+        app: 'exe:C:/Apps/Brave.exe',
+      }),
+    ).rejects.toThrow('No matching window for Brave');
     expect(controller.active()).toBeNull();
     expect(variables.getValue('display.split')).toBe(false);
     expect(pages.activePage).toBe('home');
