@@ -173,7 +173,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|_app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                apps::placement::release_split_topmost();
+                apps::split_restore::restore_all();
             }
         });
 }

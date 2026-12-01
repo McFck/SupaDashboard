@@ -49,7 +49,7 @@ pub fn check(hwnd: HWND) {
     {
         log::warn!("{error}");
     }
-    crate::apps::placement::check_split_topmost();
+    crate::apps::split_restore::check_topmost();
 }
 
 pub(crate) fn taskbar_above(hwnd: HWND) -> bool {

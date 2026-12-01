@@ -96,7 +96,7 @@ function splitRuntime(context: ActionContext | undefined) {
 export function registerCoreDisplay(api: PluginApi) {
   api.registerAction({
     id: 'display.split',
-    title: 'Split dashboard',
+    title: 'Toggle split screen',
     params: [
       modeParam,
       sideParam,

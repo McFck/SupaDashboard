@@ -12,6 +12,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor,
     GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
@@ -37,6 +38,7 @@ pub struct Monitor {
     pub friendly: String,
     /// Lowercase device path, the value display settings store.
     pub path: String,
+    pub primary: bool,
 }
 
 pub fn monitors() -> Vec<Monitor> {
@@ -62,6 +64,7 @@ pub fn monitors() -> Vec<Monitor> {
                 name: String::from_utf16_lossy(&info.szDevice[..end]),
                 friendly: String::new(),
                 path: String::new(),
+                primary: (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0,
             });
         }
         TRUE

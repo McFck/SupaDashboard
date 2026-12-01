@@ -6,11 +6,12 @@ mod icons;
 pub mod identity;
 mod list;
 mod model;
-pub mod placement;
+mod placement;
 mod quit;
 #[cfg(test)]
 mod request_tests;
 mod selection;
+pub mod split_restore;
 mod steam;
 pub mod watch;
 mod windows;
@@ -129,5 +130,5 @@ pub fn apps_unwatch(hub: State<'_, AppsHub>) {
 
 #[tauri::command]
 pub fn apps_release_split_topmost() {
-    placement::release_split_topmost();
+    split_restore::restore_all();
 }

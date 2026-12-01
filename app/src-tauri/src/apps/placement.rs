@@ -1,108 +1,32 @@
 //! Move or snap an app window without changing the foreground window.
 use super::model::{Position, Rect, region_rect, relocate};
+use super::split_restore;
 use super::windows::{Monitor, monitors, rect};
 use std::mem::size_of;
-use std::sync::{LazyLock, Mutex};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST,
-    HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPlacement, SetWindowPos,
-    ShowWindow, WINDOWPLACEMENT, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GWL_EXSTYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HWND_TOPMOST, IsIconic,
+    IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WS_EX_TOOLWINDOW,
 };
-
-/// Windows temporarily promoted to topmost so a split companion sits above the Windows taskbar.
-static SPLIT_TOPMOST: LazyLock<Mutex<Vec<isize>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 pub fn matches_monitor(monitor: &Monitor, id: &str) -> bool {
     (!monitor.path.is_empty() && monitor.path.eq_ignore_ascii_case(id))
         || monitor.name.eq_ignore_ascii_case(id)
 }
 
-fn is_topmost(win: HWND) -> bool {
-    (unsafe { GetWindowLongPtrW(win, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0) != 0
-}
-
-fn track_split_topmost(win: HWND) -> bool {
-    if !unsafe { IsWindowVisible(win) }.as_bool() || unsafe { IsIconic(win) }.as_bool() {
-        return false;
-    }
-    let raw = win.0 as isize;
-    if let Ok(mut tracked) = SPLIT_TOPMOST.lock() {
-        tracked.retain(|&id| unsafe { IsWindow(Some(HWND(id as *mut _))) }.as_bool());
-        if !tracked.contains(&raw) && !is_topmost(win) {
-            tracked.push(raw);
-        }
-    }
-    true
-}
-
-pub fn release_split_topmost() {
-    release_split_topmost_except(&[]);
-}
-
-pub fn release_split_topmost_except(keep: &[HWND]) {
-    let keep_ids: Vec<isize> = keep.iter().map(|win| win.0 as isize).collect();
-    let released = match SPLIT_TOPMOST.lock() {
-        Ok(mut tracked) => {
-            let mut released = Vec::new();
-            tracked.retain(|&id| {
-                if keep_ids.contains(&id) {
-                    true
-                } else {
-                    released.push(id);
-                    false
-                }
-            });
-            released
-        }
-        Err(_) => return,
-    };
-    for raw in released {
-        let handle = HWND(raw as *mut _);
-        if unsafe { IsWindow(Some(handle)) }.as_bool() {
-            let _ = unsafe {
-                SetWindowPos(
-                    handle,
-                    Some(HWND_NOTOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                )
-            };
-        }
-    }
-}
-
-/// Keeps visible split-companion windows above an Explorer taskbar that re-raised itself.
-pub fn check_split_topmost() {
-    let handles: Vec<HWND> = match SPLIT_TOPMOST.lock() {
-        Ok(mut tracked) => {
-            tracked.retain(|&id| unsafe { IsWindow(Some(HWND(id as *mut _))) }.as_bool());
-            tracked.iter().map(|&id| HWND(id as *mut _)).collect()
-        }
-        Err(_) => return,
-    };
-    for handle in handles {
-        if crate::dashboard::z_order::visible_topmost(handle)
-            && crate::dashboard::z_order::taskbar_above(handle)
-        {
-            let _ = unsafe {
-                SetWindowPos(
-                    handle,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                )
-            };
-        }
+/// Offset from `WINDOWPLACEMENT::rcNormalPosition` (workspace coords) to screen coords on `monitor`.
+pub(super) fn workspace_offset(win: HWND, monitor: &Monitor) -> (i32, i32) {
+    let tool = unsafe { GetWindowLongPtrW(win, GWL_EXSTYLE) } as u32 & WS_EX_TOOLWINDOW.0 != 0;
+    if tool {
+        (0, 0)
+    } else {
+        (
+            monitor.work.left - monitor.rect.left,
+            monitor.work.top - monitor.rect.top,
+        )
     }
 }
 
@@ -144,7 +68,7 @@ pub fn place(
     } else {
         target.work
     };
-    let topmost = split_size.is_some() && track_split_topmost(win);
+    let topmost = split_size.is_some() && split_restore::mark_topmost(win);
     let desired = region_rect(area, pos, split_size.unwrap_or(50));
     unmaximize(win)?;
     let before = unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) };
@@ -192,19 +116,7 @@ fn move_to_monitor(win: HWND, screens: &[Monitor], target: &Monitor) -> Result<(
         ..Default::default()
     };
     unsafe { GetWindowPlacement(win, &mut placement) }.map_err(|error| error.message())?;
-    // Tool windows use screen coordinates; other placements use workspace coordinates.
-    let tool = unsafe { GetWindowLongPtrW(win, GWL_EXSTYLE) } as u32 & WS_EX_TOOLWINDOW.0 != 0;
-    let offset = |monitor: &Monitor| {
-        if tool {
-            (0, 0)
-        } else {
-            (
-                monitor.work.left - monitor.rect.left,
-                monitor.work.top - monitor.rect.top,
-            )
-        }
-    };
-    let (sx, sy) = offset(source);
+    let (sx, sy) = workspace_offset(win, source);
     let normal = rect(placement.rcNormalPosition);
     let screen = Rect {
         left: normal.left + sx,
@@ -221,7 +133,7 @@ fn move_to_monitor(win: HWND, screens: &[Monitor], target: &Monitor) -> Result<(
     }
     position_window(win, moved, false)?;
     if maximized {
-        let (tx, ty) = offset(target);
+        let (tx, ty) = workspace_offset(win, target);
         placement.rcNormalPosition = RECT {
             left: moved.left - tx,
             top: moved.top - ty,
@@ -233,7 +145,7 @@ fn move_to_monitor(win: HWND, screens: &[Monitor], target: &Monitor) -> Result<(
     Ok(())
 }
 
-fn unmaximize(win: HWND) -> Result<(), String> {
+pub(super) fn unmaximize(win: HWND) -> Result<(), String> {
     if !unsafe { IsZoomed(win) }.as_bool() {
         return Ok(());
     }
@@ -292,7 +204,7 @@ fn expand_for_frame(target: Rect, insets: (i32, i32, i32, i32)) -> Rect {
     }
 }
 
-fn position_window(win: HWND, to: Rect, topmost: bool) -> Result<(), String> {
+pub(super) fn position_window(win: HWND, to: Rect, topmost: bool) -> Result<(), String> {
     let insert_after = if topmost { Some(HWND_TOPMOST) } else { None };
     let flags = if topmost {
         SWP_NOACTIVATE
@@ -453,7 +365,7 @@ mod tests {
         unsafe { GetWindowRect(win.0, &mut after) }.unwrap();
         let expected = region_rect(screen.rect, Position::Left, 65);
         assert_eq!(rect(after), expected);
-        assert!(!is_topmost(win.0));
+        assert!(!split_restore::is_topmost(win.0));
         place(win.0, Some(id), Some(Position::Right), None).unwrap();
         unsafe { GetWindowRect(win.0, &mut after) }.unwrap();
         assert_eq!(rect(after), region_rect(screen.work, Position::Right, 50));

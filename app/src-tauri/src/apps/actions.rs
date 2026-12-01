@@ -1,8 +1,9 @@
 //! What app commands do to windows: launch, focus, move to a display, minimize, close.
 use super::identity::{Matcher, init_com};
 use super::model::{Command, Hide, Op, Plan, Position, Win, is_app_window, plan_toggle};
-use super::placement::{matches_monitor, place, release_split_topmost_except};
+use super::placement::{matches_monitor, place};
 use super::selection::{select, toggle_facts};
+use super::split_restore;
 use super::windows::{Scan, hwnd};
 use std::mem::size_of;
 use std::time::{Duration, Instant};
@@ -174,10 +175,19 @@ fn reveal(win: &Win, placement: Placement<'_>, label: &str) -> Result<(), String
     Ok(())
 }
 
-fn reveal_selected(wins: &[Win], placement: Placement<'_>, label: &str) -> Result<(), String> {
+fn reveal_selected(
+    wins: &[Win],
+    placement: Placement<'_>,
+    label: &str,
+    freshly_launched: bool,
+) -> Result<(), String> {
     if placement.split_size.is_some() {
         let handles: Vec<_> = wins.iter().map(hwnd).collect();
-        release_split_topmost_except(&handles);
+        split_restore::restore_except(&handles);
+        // Capture pre-split monitor and minimized/maximized state before bring_to_front restores or moves them.
+        for &handle in &handles {
+            split_restore::capture(handle, placement.display, freshly_launched);
+        }
     }
     // Restore each window through the same path, back to front, so the most recently active window ends up in front.
     for win in wins.iter().rev() {
@@ -331,9 +341,9 @@ pub fn execute(command: &Command, matcher: &Matcher) -> Result<(), String> {
     let reveal_targets = |scan: &mut Scan| {
         if selected.is_empty() {
             let opened = launch_and_wait(scan.names, matcher, command)?;
-            reveal_selected(&opened, placement, label)
+            reveal_selected(&opened, placement, label, true)
         } else {
-            reveal_selected(&selected, placement, label)
+            reveal_selected(&selected, placement, label, false)
         }
     };
     match command.op {
