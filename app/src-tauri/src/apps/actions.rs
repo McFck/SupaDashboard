@@ -183,7 +183,7 @@ fn reveal_selected(
 ) -> Result<(), String> {
     if placement.split_size.is_some() {
         let handles: Vec<_> = wins.iter().map(hwnd).collect();
-        split_restore::restore_except(&handles);
+        split_restore::restore_except(&handles)?;
         // Capture pre-split monitor and minimized/maximized state before bring_to_front restores or moves them.
         for &handle in &handles {
             split_restore::capture(handle, placement.display, freshly_launched);

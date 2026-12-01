@@ -1,11 +1,10 @@
 import type { MonitorOption } from '../features/display/monitor-options';
-import { activeSplit } from '../features/display/split-controller';
-import { APP_ACTIONS, appRequest } from '../features/apps/keys';
+import { runAppAction } from '../features/display/split-controller';
+import { APP_ACTIONS } from '../features/apps/keys';
 import { windowsParam, windowParam, titleParam } from '../features/apps/window-params';
 import { appParam } from '../features/apps/picker.svelte';
 import { ActionFailure } from '../features/automation/action-failure';
 import type { Param, Plugin } from '../features/plugins/contracts';
-import { runAppCommand } from '../platform/apps';
 import { monitorChoices } from '../platform/window';
 
 const TITLES = {
@@ -102,7 +101,7 @@ export const appsPlugin: Plugin = {
         params: PARAMS[op],
         run: async (args) => {
           try {
-            await runAppCommand(appRequest(op, args, activeSplit()));
+            await runAppAction(op, args);
           } catch (error) {
             // The native side answers with a short title such as "Couldn't close Discord".
             throw new ActionFailure(

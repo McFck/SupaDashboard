@@ -1,6 +1,5 @@
 //! Move or snap an app window without changing the foreground window.
 use super::model::{Position, Rect, region_rect, relocate};
-use super::split_restore;
 use super::windows::{Monitor, monitors, rect};
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, RECT};
@@ -68,7 +67,9 @@ pub fn place(
     } else {
         target.work
     };
-    let topmost = split_size.is_some() && split_restore::mark_topmost(win);
+    let topmost = split_size.is_some()
+        && unsafe { IsWindowVisible(win) }.as_bool()
+        && !unsafe { IsIconic(win) }.as_bool();
     let desired = region_rect(area, pos, split_size.unwrap_or(50));
     unmaximize(win)?;
     let before = unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) };
@@ -228,6 +229,7 @@ pub(super) fn position_window(win: HWND, to: Rect, topmost: bool) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::split_restore;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, GetForegroundWindow, IsWindowVisible, WS_OVERLAPPEDWINDOW,
     };

@@ -129,6 +129,6 @@ pub fn apps_unwatch(hub: State<'_, AppsHub>) {
 }
 
 #[tauri::command]
-pub fn apps_release_split_topmost() {
-    split_restore::restore_all();
+pub fn apps_release_split_topmost() -> Result<(), String> {
+    split_restore::restore_all()
 }

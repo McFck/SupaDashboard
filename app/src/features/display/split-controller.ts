@@ -3,7 +3,7 @@
 import { writable } from 'svelte/store';
 import type { EventAncestry } from '../plugins/contracts';
 import type { VariableStore } from '../automation/variables';
-import { appRequest, type AppRequest } from '../apps/keys';
+import { appRequest, type AppOp, type AppRequest } from '../apps/keys';
 import type { PageController } from '../layout/page-controller';
 import type { Page } from '../settings/schema';
 import { settings } from '../settings/state.svelte';
@@ -121,15 +121,26 @@ export class SplitController {
   }
 
   run(args: Record<string, unknown>, ancestry?: EventAncestry): Promise<void> {
-    const next = this.chain.then(() => this.execute(args, ancestry));
+    return this.enqueue(() => this.execute(args, ancestry));
+  }
+
+  runAppBeside(op: AppOp, args: Record<string, unknown>): Promise<void> {
+    // Native app commands can retry their placement until they resolve.
+    return this.enqueue(() => this.host.runApp(appRequest(op, args, this.active())));
+  }
+
+  private enqueue(work: () => Promise<void>): Promise<void> {
+    const next = this.chain.then(() => {
+      if (!this.host.isOwner()) {
+        throw new Error('Display split runtime is unavailable');
+      }
+      return work();
+    });
     this.chain = next.catch(() => undefined);
     return next;
   }
 
   private async execute(args: Record<string, unknown>, ancestry?: EventAncestry) {
-    if (!this.host.isOwner()) {
-      throw new Error('Display split runtime is unavailable');
-    }
     const action = parseSplitAction(args);
     const companion = action.mode === 'exit' ? undefined : parseCompanion(args);
     const switchingCompanion =
@@ -226,7 +237,7 @@ export class SplitController {
   private async exit(ancestry?: EventAncestry) {
     const restorePage = this.validPage(this.returnPage);
     await withReflowVeil(this.spec !== null || !!restorePage, async () => {
-      await this.host.releaseSplitTopmost().catch(() => undefined);
+      await this.host.releaseSplitTopmost();
       await this.host.applyDisplay(null);
       this.spec = null;
       this.monitor = null;
@@ -275,11 +286,10 @@ export function splitForSession(runtime: RuntimeSession): SplitController {
   return controller;
 }
 
-/** The live split state of the current owner session, if split screen is active. */
-export function activeSplit(): ActiveSplit | null {
+export function runAppAction(op: AppOp, args: Record<string, unknown>): Promise<void> {
   const runtime = currentRuntime();
-  if (!runtime?.isOwner) {
-    return null;
+  if (args.position === 'beside' && runtime?.isOwner) {
+    return splitForSession(runtime).runAppBeside(op, args);
   }
-  return controllers.get(runtime)?.active() ?? null;
+  return runAppCommand(appRequest(op, args));
 }

@@ -7,10 +7,11 @@ use std::sync::{LazyLock, Mutex};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST,
-    HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, IsZoomed, SW_MINIMIZE, SW_SHOWMAXIMIZED,
-    SW_SHOWMINNOACTIVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPlacement, SetWindowPos,
-    ShowWindow, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
+    GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IsIconic, IsWindow,
+    IsWindowVisible, IsZoomed, SW_MINIMIZE, SW_SHOWMAXIMIZED, SW_SHOWMINNOACTIVE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetCursorPos, SetWindowPlacement, SetWindowPos, ShowWindow,
+    WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +21,7 @@ enum SavedShow {
     Minimized { restore_maximized: bool },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct SavedPlacement {
     /// Previous monitor path/name, or `None` when a freshly launched app spawned on the split monitor.
     monitor_id: Option<String>,
@@ -30,11 +31,10 @@ struct SavedPlacement {
     show: SavedShow,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct SavedWindow {
     hwnd: isize,
     was_topmost: bool,
-    promoted: bool,
     saved: Option<SavedPlacement>,
 }
 
@@ -52,6 +52,13 @@ fn monitor_id(monitor: &Monitor) -> String {
     }
 }
 
+fn default_monitor(screens: &[Monitor]) -> Option<&Monitor> {
+    screens
+        .iter()
+        .find(|monitor| monitor.primary)
+        .or(screens.first())
+}
+
 /// Pure destination choice for restoring a split window: previous monitor if still present, else default (primary).
 fn restore_target<'a>(
     saved: &SavedPlacement,
@@ -61,9 +68,7 @@ fn restore_target<'a>(
         .monitor_id
         .as_deref()
         .and_then(|id| screens.iter().find(|monitor| matches_monitor(monitor, id)));
-    let target = previous
-        .or_else(|| screens.iter().find(|monitor| monitor.primary))
-        .or_else(|| screens.first())?;
+    let target = previous.or_else(|| default_monitor(screens))?;
     let bounds = if saved.borderless_fullscreen {
         target.rect
     } else if previous.is_some() && target.work == saved.source_work {
@@ -108,8 +113,7 @@ fn read_saved_placement(
     let source = screens
         .iter()
         .find(|monitor| monitor.handle == handle)
-        .or_else(|| screens.iter().find(|monitor| monitor.primary))
-        .or_else(|| screens.first())?;
+        .or_else(|| default_monitor(screens))?;
     let mut bounds = RECT::default();
     let (normal_screen, borderless_fullscreen) = if !minimized && !maximized {
         unsafe { GetWindowRect(win, &mut bounds) }.ok()?;
@@ -159,92 +163,115 @@ pub fn capture(win: HWND, split_display: Option<&str>, freshly_launched: bool) {
             tracked.push(SavedWindow {
                 hwnd: raw,
                 was_topmost,
-                promoted: false,
                 saved,
             });
         }
     }
 }
 
-/// Marks a visible split companion window to be placed above the Windows taskbar.
-pub fn mark_topmost(win: HWND) -> bool {
-    if !unsafe { IsWindowVisible(win) }.as_bool() || unsafe { IsIconic(win) }.as_bool() {
-        return false;
-    }
-    let raw = win.0 as isize;
-    if let Ok(mut tracked) = SPLIT_WINDOWS.lock() {
-        tracked.retain(|entry| unsafe { IsWindow(Some(HWND(entry.hwnd as *mut _))) }.as_bool());
-        if let Some(entry) = tracked.iter_mut().find(|entry| entry.hwnd == raw) {
-            if !entry.was_topmost {
-                entry.promoted = true;
-            }
-        } else {
-            let was_topmost = is_topmost(win);
-            tracked.push(SavedWindow {
-                hwnd: raw,
-                was_topmost,
-                promoted: !was_topmost,
-                saved: None,
-            });
-        }
-    }
-    true
+pub fn restore_all() -> Result<(), String> {
+    restore_except(&[])
 }
 
-pub fn restore_all() {
-    restore_except(&[]);
-}
-
-pub fn restore_except(keep: &[HWND]) {
-    let keep_ids: Vec<isize> = keep.iter().map(|win| win.0 as isize).collect();
-    let released = match SPLIT_WINDOWS.lock() {
-        Ok(mut tracked) => {
-            let mut released = Vec::new();
-            tracked.retain(|entry| {
-                if keep_ids.contains(&entry.hwnd) {
-                    true
-                } else {
-                    released.push(entry.clone());
-                    false
-                }
-            });
-            released
-        }
-        Err(_) => return,
-    };
+pub fn restore_except(keep: &[HWND]) -> Result<(), String> {
+    let failure = || "Couldn't restore split window stacking".to_owned();
+    let released: Vec<_> = SPLIT_WINDOWS
+        .lock()
+        .map_err(|_| failure())?
+        .extract_if(.., |entry| !keep.contains(&HWND(entry.hwnd as *mut _)))
+        .collect();
     if released.is_empty() {
-        return;
+        return Ok(());
     }
     let screens = monitors();
+    let foreground = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) };
+    let mut cursor = None;
+    let mut failed = Vec::new();
     for entry in released {
-        restore_window(&entry, &screens);
+        match restore_window(&entry, &screens) {
+            Ok(Some(center)) if cursor.is_none() || entry.hwnd == foreground.0 as isize => {
+                cursor = Some(center);
+            }
+            Ok(_) => {}
+            Err(_) => failed.push(entry),
+        }
+    }
+    if !failed.is_empty() {
+        // Keep the original snapshot so the user can retry exiting split.
+        SPLIT_WINDOWS.lock().map_err(|_| failure())?.extend(failed);
+        return Err(failure());
+    }
+    if let Some((x, y)) = cursor
+        && let Err(error) = unsafe { SetCursorPos(x, y) }
+    {
+        log::warn!("Couldn't move the cursor to the restored display: {error}");
+    }
+    Ok(())
+}
+
+fn restore_window(
+    entry: &SavedWindow,
+    screens: &[Monitor],
+) -> windows::core::Result<Option<(i32, i32)>> {
+    let handle = HWND(entry.hwnd as *mut _);
+    if !unsafe { IsWindow(Some(handle)) }.as_bool() {
+        return Ok(None);
+    }
+    let cursor = if let Some(saved) = &entry.saved
+        && unsafe { IsWindowVisible(handle) }.as_bool()
+    {
+        restore_placement(handle, saved, screens);
+        let current = unsafe { MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST) };
+        cursor_center(
+            saved.show,
+            screens.iter().find(|screen| screen.handle == current),
+            screens,
+        )
+    } else {
+        None
+    };
+    if !unsafe { IsWindow(Some(handle)) }.as_bool() {
+        return Ok(None);
+    }
+    if is_topmost(handle) != entry.was_topmost {
+        let order = if entry.was_topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        set_window_order(handle, order)?;
+    }
+    Ok(cursor)
+}
+
+fn cursor_center(
+    show: SavedShow,
+    restored: Option<&Monitor>,
+    screens: &[Monitor],
+) -> Option<(i32, i32)> {
+    let monitor = match show {
+        SavedShow::Minimized { .. } => default_monitor(screens),
+        SavedShow::Normal | SavedShow::Maximized => restored.or_else(|| default_monitor(screens)),
+    }?;
+    let area = monitor.rect;
+    Some((area.left + area.width() / 2, area.top + area.height() / 2))
+}
+
+fn set_window_order(handle: HWND, order: HWND) -> windows::core::Result<()> {
+    unsafe {
+        SetWindowPos(
+            handle,
+            Some(order),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
     }
 }
 
-fn restore_window(entry: &SavedWindow, screens: &[Monitor]) {
-    let handle = HWND(entry.hwnd as *mut _);
-    if !unsafe { IsWindow(Some(handle)) }.as_bool() {
-        return;
-    }
-    if entry.promoted {
-        let _ = unsafe {
-            SetWindowPos(
-                handle,
-                Some(HWND_NOTOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            )
-        };
-    }
-    let Some(saved) = &entry.saved else {
-        return;
-    };
-    if !unsafe { IsWindowVisible(handle) }.as_bool() {
-        return;
-    }
+fn restore_placement(handle: HWND, saved: &SavedPlacement, screens: &[Monitor]) {
     let Some((target, dest)) = restore_target(saved, screens) else {
         return;
     };
@@ -299,7 +326,6 @@ pub fn check_topmost() {
             tracked.retain(|entry| unsafe { IsWindow(Some(HWND(entry.hwnd as *mut _))) }.as_bool());
             tracked
                 .iter()
-                .filter(|entry| entry.promoted || entry.was_topmost)
                 .map(|entry| HWND(entry.hwnd as *mut _))
                 .collect()
         }
@@ -309,17 +335,8 @@ pub fn check_topmost() {
         if crate::dashboard::z_order::visible_topmost(handle)
             && crate::dashboard::z_order::taskbar_above(handle)
         {
-            let _ = unsafe {
-                SetWindowPos(
-                    handle,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                )
-            };
+            // A concurrent restore can demote this window after the check. HWND_TOP preserves its current band.
+            let _ = set_window_order(handle, HWND_TOP);
         }
     }
 }
@@ -328,6 +345,59 @@ pub fn check_topmost() {
 mod tests {
     use super::*;
     use windows::Win32::Graphics::Gdi::HMONITOR;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW,
+    };
+    use windows::core::w;
+
+    #[test]
+    fn release_restores_each_windows_original_topmost_status() {
+        struct Hidden(HWND);
+        impl Drop for Hidden {
+            fn drop(&mut self) {
+                unsafe { DestroyWindow(self.0) }.expect("destroy test window");
+            }
+        }
+
+        for original_topmost in [false, true] {
+            let window = Hidden(
+                unsafe {
+                    CreateWindowExW(
+                        if original_topmost {
+                            WS_EX_TOPMOST
+                        } else {
+                            Default::default()
+                        },
+                        w!("STATIC"),
+                        w!("Split topmost test"),
+                        WS_OVERLAPPEDWINDOW,
+                        -32000,
+                        -32000,
+                        400,
+                        300,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                }
+                .expect("create hidden test window"),
+            );
+            let hwnd = window.0;
+            assert_eq!(is_topmost(hwnd), original_topmost);
+            capture(hwnd, None, false);
+            let order = if original_topmost {
+                HWND_NOTOPMOST
+            } else {
+                HWND_TOPMOST
+            };
+            set_window_order(hwnd, order).expect("change test window topmost status during split");
+            assert_ne!(is_topmost(hwnd), original_topmost);
+            restore_all().expect("restore split windows");
+            assert_eq!(is_topmost(hwnd), original_topmost);
+            assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+        }
+    }
 
     fn screen(
         name: &str,
@@ -361,11 +431,11 @@ mod tests {
     #[test]
     fn restores_to_previous_monitor_when_present_and_falls_back_to_primary_otherwise() {
         let primary = screen("M1", "path-1", 0, 1920, 1080, true);
-        let side = screen("M2", "path-2", 1920, 2560, 1440, false);
+        let side = screen("M2", "path-2", -2560, 2560, 1440, false);
         let original = Rect {
-            left: 2020,
+            left: -2460,
             top: 80,
-            right: 3220,
+            right: -1260,
             bottom: 980,
         };
         let saved = SavedPlacement {
@@ -383,6 +453,13 @@ mod tests {
         let (target, bounds) = restore_target(&saved, &both).unwrap();
         assert_eq!(target.path, "path-2");
         assert_eq!(bounds, original);
+        for show in [SavedShow::Normal, SavedShow::Maximized] {
+            assert_eq!(cursor_center(show, Some(target), &both), Some((-1280, 720)));
+        }
+        assert_eq!(
+            cursor_center(saved.show, Some(target), &both),
+            Some((960, 540))
+        );
 
         // Previous monitor disconnected: falls back to primary and fits inside primary work area.
         let primary_only = [screen("M1", "path-1", 0, 1920, 1080, true)];

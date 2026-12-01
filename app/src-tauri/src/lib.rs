@@ -172,8 +172,10 @@ pub fn run() {
         .build(context)
         .expect("error while building tauri application")
         .run(|_app, event| {
-            if matches!(event, tauri::RunEvent::Exit) {
-                apps::split_restore::restore_all();
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Err(error) = apps::split_restore::restore_all()
+            {
+                log::warn!("{error}");
             }
         });
 }

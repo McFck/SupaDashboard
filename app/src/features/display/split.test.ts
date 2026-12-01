@@ -180,6 +180,32 @@ describe('SplitController', () => {
     expect(pages.activePage).toBe('home');
   });
 
+  it('clears companion topmost even when a split snap is still retrying', async () => {
+    const { controller, runApp, releaseSplitTopmost } = fixture();
+    let finishSnap = () => {};
+    const pendingSnap = new Promise<void>((resolve) => {
+      finishSnap = resolve;
+    });
+    let topmost = false;
+    runApp.mockImplementationOnce(async () => {
+      await pendingSnap;
+      topmost = true;
+    });
+    releaseSplitTopmost.mockImplementationOnce(async () => {
+      topmost = false;
+    });
+
+    await controller.run({ mode: 'enter', side: 'right', size: '40' });
+    const snap = controller.runAppBeside('open', { app: 'aumid:Browser', position: 'beside' });
+    const exit = controller.run({ mode: 'exit' });
+    // Let exit finish if it can run while the native snap is still pending.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    finishSnap();
+    await Promise.all([snap, exit]);
+
+    expect(topmost).toBe(false);
+  });
+
   it('ignores a deleted return page on exit instead of throwing', async () => {
     const { deck, pages, controller } = fixture();
     await controller.run({ mode: 'enter', side: 'right', size: '40', page: 'compact' });
