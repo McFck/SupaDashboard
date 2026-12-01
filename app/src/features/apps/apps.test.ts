@@ -77,6 +77,44 @@ describe('app requests', () => {
     ).toEqual({ op: 'toggle', app: 'aumid:Steam', windows: 'window', title: 'Friends List' });
   });
 
+  it('validates window positions and resolves Beside dashboard from the active split', () => {
+    expect(() => appRequest('focus', { app: 'aumid:Chrome', position: 'center' })).toThrow(
+      'Choose a position',
+    );
+    expect(() => appRequest('minimize', { app: 'aumid:Chrome', position: 'left' })).toThrow(
+      'This action cannot move a window',
+    );
+    expect(
+      appRequest('focus', { app: 'aumid:Chrome', position: 'left', display: 'mon-1' }),
+    ).toEqual({
+      op: 'focus',
+      app: 'aumid:Chrome',
+      windows: 'all',
+      title: '',
+      position: 'left',
+      display: 'mon-1',
+    });
+    expect(
+      appRequest(
+        'focus',
+        { app: 'aumid:Chrome', position: 'beside', display: 'ignored-display' },
+        { side: 'right', size: 35, monitor: 'mon-edge' },
+      ),
+    ).toEqual({
+      op: 'focus',
+      app: 'aumid:Chrome',
+      windows: 'all',
+      title: '',
+      display: 'mon-edge',
+      position: 'left',
+      splitSize: 65,
+    });
+    // Without an active split, Beside dashboard falls back cleanly without sending an invalid region.
+    expect(
+      appRequest('open', { app: 'aumid:Chrome', position: 'beside', display: 'ignored' }, null),
+    ).toEqual({ op: 'open', app: 'aumid:Chrome' });
+  });
+
   it('watches apps used by actions and apps added by hand, once each', () => {
     const control = normalizeControl({
       id: 'b',

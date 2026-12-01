@@ -21,19 +21,32 @@ import {
   type MonitorGeometry,
 } from './geometry';
 import { WindowedBounds } from './windowed-state';
+import { sameSplit, type ActiveSplit, type SplitSpec } from './split';
 import { toast } from 'svelte-sonner';
 
-const requestOf = (display: DisplayRequest): DisplayRequest => ({
+type ResolvedRequest = {
+  monitor: string | null;
+  fullscreen: boolean;
+  alwaysOnTop: boolean;
+  split: SplitSpec | null;
+};
+
+const requestOf = (
+  display: DisplayRequest,
+  fallbackSplit: SplitSpec | null = null,
+): ResolvedRequest => ({
   monitor: display.monitor,
   fullscreen: display.fullscreen,
   alwaysOnTop: display.alwaysOnTop,
+  split: display.split === undefined ? fallbackSplit : display.split,
 });
 
-const sameRequest = (a: DisplayRequest | null, b: DisplayRequest) =>
+const sameRequest = (a: ResolvedRequest | null, b: ResolvedRequest) =>
   !!a &&
   a.monitor === b.monitor &&
   a.fullscreen === b.fullscreen &&
-  a.alwaysOnTop === b.alwaysOnTop;
+  a.alwaysOnTop === b.alwaysOnTop &&
+  sameSplit(a.split, b.split);
 
 /** How often a chosen monitor's connection is checked; Tauri reports no monitor change event. */
 const MONITOR_POLL_MS = 1500;
@@ -57,8 +70,9 @@ export class DisplayController {
   private reconcileQueued = false;
   private polling = false;
   private readonly listeners: (() => void)[] = [];
-  private applied: DisplayRequest | null = null;
-  private latest: DisplayRequest | null = null;
+  private applied: ResolvedRequest | null = null;
+  private latest: ResolvedRequest | null = null;
+  private split: SplitSpec | null = null;
   private guardedMonitor: string | null = null;
   private deck: Page | null = null;
   /** Hidden because the chosen monitor is not connected; nothing is moved or saved until it returns. */
@@ -77,7 +91,10 @@ export class DisplayController {
 
   /** Applies requests in order; only a successful placement suppresses a later retry. */
   request(display: DisplayRequest) {
-    const request = requestOf(display);
+    if (display.split !== undefined) {
+      this.split = display.split;
+    }
+    const request = requestOf(display, this.split);
     this.latest = request;
     return this.serialize(async () => {
       if (sameRequest(this.applied, request)) {
@@ -97,6 +114,22 @@ export class DisplayController {
         }
       }
     });
+  }
+
+  /** Applies or clears a runtime split without touching persisted Display settings. */
+  async setSplit(split: SplitSpec | null): Promise<ActiveSplit | null> {
+    this.split = split;
+    if (this.latest) {
+      await this.request({ ...this.latest, split });
+    }
+    return this.activeSplit();
+  }
+
+  activeSplit(): ActiveSplit | null {
+    if (this.unavailable || !this.applied?.split) {
+      return null;
+    }
+    return { ...this.applied.split, monitor: this.fullscreen.monitor };
   }
 
   updateGrid(deck: Page, bottomInset: number) {
@@ -129,15 +162,19 @@ export class DisplayController {
 
   /** Places the window for the stored settings at start-up; false when the caller went away meanwhile. */
   async start(initial: DisplayRequest, deck: Page, bottomInset = 0) {
+    const initialRequest = requestOf(initial, this.split);
     this.windowed.configureMinimum(deck, bottomInset);
     this.deck = deck;
-    this.latest = initial;
-    this.windowed.selected = initial.monitor;
+    this.latest = initialRequest;
+    this.windowed.selected = initialRequest.monitor;
     const snapshot = await connectedMonitors();
-    await this.guardMonitor(initial.monitor, matchMonitor(snapshot.screens, initial.monitor));
+    await this.guardMonitor(
+      initialRequest.monitor,
+      matchMonitor(snapshot.screens, initialRequest.monitor),
+    );
     this.window.topmost = await this.win.isAlwaysOnTop();
     this.window.step();
-    const startup = await this.windowed.startupPlacement(snapshot, initial.monitor, deck);
+    const startup = await this.windowed.startupPlacement(snapshot, initialRequest.monitor, deck);
     if (this.abandoned()) {
       return false;
     }
@@ -151,16 +188,23 @@ export class DisplayController {
       return false;
     }
 
-    if (initial.fullscreen && startup.monitor) {
-      await this.fullscreen.enter(startup.monitor, startup.screens, startup.current);
+    const locked = initialRequest.fullscreen || !!initialRequest.split;
+    if (locked && startup.monitor) {
+      await this.fullscreen.enter(
+        startup.monitor,
+        startup.screens,
+        startup.current,
+        initialRequest.split,
+        initialRequest.fullscreen || initialRequest.alwaysOnTop,
+      );
     } else {
-      await this.window.setTopmost(initial.alwaysOnTop);
+      await this.window.setTopmost(initialRequest.alwaysOnTop);
     }
     if (this.abandoned()) {
       return false;
     }
-    if (initial.fullscreen === this.fullscreen.active) {
-      this.applied = initial;
+    if (locked === this.fullscreen.active) {
+      this.applied = initialRequest;
     }
     this.onFullscreen(this.fullscreen.active);
     return true;
@@ -184,8 +228,10 @@ export class DisplayController {
   }
 
   /** Applies one display request. */
-  private async apply(request: DisplayRequest) {
+  private async apply(request: ResolvedRequest) {
     const last = this.applied;
+    const locked = request.fullscreen || !!request.split;
+    const topmost = request.fullscreen || request.alwaysOnTop;
     this.windowed.selected = request.monitor;
     const snapshot = await resolveTarget(request.monitor);
     const { screens, current, target } = snapshot;
@@ -200,16 +246,17 @@ export class DisplayController {
       !this.unavailable &&
       (!request.monitor || target) &&
       request.monitor === last.monitor &&
-      request.fullscreen === last.fullscreen
+      request.fullscreen === last.fullscreen &&
+      sameSplit(request.split, last.split)
     ) {
-      await this.window.setTopmost(this.fullscreen.active || request.alwaysOnTop);
+      await this.window.setTopmost(topmost);
       return true;
     }
     if (!target) {
       if (request.monitor) {
         await this.hide();
       } else {
-        await this.window.setTopmost(this.fullscreen.active || request.alwaysOnTop);
+        await this.window.setTopmost(topmost);
       }
       return false;
     }
@@ -225,20 +272,24 @@ export class DisplayController {
       }
       this.fullscreen.active = false;
       this.window.step();
-      if (request.fullscreen) {
-        await this.fullscreen.enter(target, screens, current);
+      if (locked) {
+        await this.fullscreen.enter(target, screens, current, request.split, topmost);
       } else {
         await this.window.setTopmost(request.alwaysOnTop);
       }
-    } else if (request.fullscreen) {
+    } else if (locked) {
       if (!this.fullscreen.active) {
-        await this.fullscreen.enter(target, screens, current);
-      } else if (this.fullscreen.monitor !== target.name || request.monitor !== last?.monitor) {
-        if (!(await this.fullscreen.moveTo(target))) {
+        await this.fullscreen.enter(target, screens, current, request.split, topmost);
+      } else if (
+        this.fullscreen.monitor !== target.name ||
+        request.monitor !== last?.monitor ||
+        !sameSplit(request.split, last?.split)
+      ) {
+        if (!(await this.fullscreen.moveTo(target, request.split, topmost))) {
           return false;
         }
       } else {
-        await this.fullscreen.refit(target);
+        await this.fullscreen.refit(target, request.split, topmost);
       }
     } else if (this.fullscreen.active) {
       await this.fullscreen.exit(target, request.alwaysOnTop);
@@ -378,7 +429,7 @@ export class DisplayController {
     }
     const { target } = await resolveTarget(this.latest?.monitor ?? null);
     if (target) {
-      await this.fullscreen.reconcile(target);
+      await this.fullscreen.reconcile(target, this.latest?.split ?? null);
     }
   }
 
@@ -393,6 +444,17 @@ export class DisplayController {
     }
     return false;
   }
+}
+
+/** Applies a runtime split on the active dashboard window, or undefined outside Tauri. */
+export async function applyDisplaySplit(
+  split: SplitSpec | null,
+): Promise<ActiveSplit | null | undefined> {
+  return activeController ? activeController.setSplit(split) : undefined;
+}
+
+export function activeDisplaySplit(): ActiveSplit | null | undefined {
+  return activeController ? activeController.activeSplit() : undefined;
 }
 
 /** Places the dashboard window at start-up and starts tracking it; resolves to null outside Tauri or when the caller

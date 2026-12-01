@@ -1,29 +1,86 @@
-//! Move an app window without changing the foreground window.
-use super::model::{Rect, relocate};
+//! Move or snap an app window without changing the foreground window.
+use super::model::{Position, Rect, region_rect, relocate};
 use super::windows::{Monitor, monitors, rect};
 use std::mem::size_of;
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsZoomed, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT,
-    WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsIconic, IsWindowVisible,
+    IsZoomed, SW_MAXIMIZE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPlacement,
+    SetWindowPos, ShowWindow, WINDOWPLACEMENT, WS_EX_TOOLWINDOW,
 };
 
+pub fn matches_monitor(monitor: &Monitor, id: &str) -> bool {
+    (!monitor.path.is_empty() && monitor.path.eq_ignore_ascii_case(id))
+        || monitor.name.eq_ignore_ascii_case(id)
+}
+
+pub fn place(
+    win: HWND,
+    display: Option<&str>,
+    position: Option<Position>,
+    split_size: Option<u8>,
+) -> Result<(), String> {
+    let Some(pos) = position else {
+        return match display {
+            Some(id) => move_to(win, id),
+            None => Ok(()),
+        };
+    };
+    let screens = monitors();
+    let target = match display {
+        Some(id) => screens.iter().find(|monitor| matches_monitor(monitor, id)),
+        None => {
+            let current = unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) };
+            screens.iter().find(|monitor| monitor.handle == current)
+        }
+    };
+    let Some(target) = target else {
+        return Ok(());
+    };
+    if pos == Position::Full {
+        if unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) } != target.handle {
+            move_to_monitor(win, &screens, target)?;
+        }
+        if unsafe { IsWindowVisible(win) }.as_bool() && !unsafe { IsZoomed(win) }.as_bool() {
+            let _ = unsafe { ShowWindow(win, SW_MAXIMIZE) };
+        }
+        return Ok(());
+    }
+    let desired = region_rect(target.work, pos, split_size.unwrap_or(50));
+    unmaximize(win)?;
+    let before = unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) };
+    position_window(win, expand_for_frame(desired, frame_insets(win)))?;
+    // Moving across monitors with different DPI scales both the rect and DWM's invisible border.
+    let expected = expand_for_frame(desired, frame_insets(win));
+    let mut actual = RECT::default();
+    if unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) } != before
+        || unsafe { GetWindowRect(win, &mut actual) }.is_ok_and(|_| rect(actual) != expected)
+    {
+        position_window(win, expected)?;
+    }
+    Ok(())
+}
+
 pub fn move_to(win: HWND, path: &str) -> Result<(), String> {
-    let monitors = monitors();
+    let screens = monitors();
     // Resolve the stored device path on every pass; enumeration order and handles can change.
-    let Some(target) = monitors
+    let Some(target) = screens
         .iter()
-        .find(|monitor| monitor.path.eq_ignore_ascii_case(path))
+        .find(|monitor| matches_monitor(monitor, path))
     else {
         return Ok(());
     };
+    move_to_monitor(win, &screens, target)
+}
+
+fn move_to_monitor(win: HWND, screens: &[Monitor], target: &Monitor) -> Result<(), String> {
     let source = unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) };
     if source == target.handle {
         return Ok(());
     }
-    let Some(source) = monitors.iter().find(|monitor| monitor.handle == source) else {
+    let Some(source) = screens.iter().find(|monitor| monitor.handle == source) else {
         return Ok(());
     };
     let mut bounds = RECT::default();
@@ -31,7 +88,7 @@ pub fn move_to(win: HWND, path: &str) -> Result<(), String> {
     let maximized = unsafe { IsZoomed(win) }.as_bool();
     if rect(bounds) == source.rect && !maximized {
         // Preserve borderless fullscreen on the destination monitor.
-        return position(win, target.rect);
+        return position_window(win, target.rect);
     }
     let mut placement = WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,
@@ -65,7 +122,7 @@ pub fn move_to(win: HWND, path: &str) -> Result<(), String> {
         restored.flags = Default::default();
         unsafe { SetWindowPlacement(win, &restored) }.map_err(|error| error.message())?;
     }
-    position(win, moved)?;
+    position_window(win, moved)?;
     if maximized {
         let (tx, ty) = offset(target);
         placement.rcNormalPosition = RECT {
@@ -79,7 +136,66 @@ pub fn move_to(win: HWND, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn position(win: HWND, to: Rect) -> Result<(), String> {
+fn unmaximize(win: HWND) -> Result<(), String> {
+    if !unsafe { IsZoomed(win) }.as_bool() {
+        return Ok(());
+    }
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowPlacement(win, &mut placement) }.map_err(|error| error.message())?;
+    placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+    placement.flags = Default::default();
+    unsafe { SetWindowPlacement(win, &placement) }.map_err(|error| error.message())
+}
+
+/// Invisible DWM drop-shadow resize border insets so snapped windows sit flush against monitor and split edges.
+fn frame_insets(win: HWND) -> (i32, i32, i32, i32) {
+    if !unsafe { IsWindowVisible(win) }.as_bool() || unsafe { IsIconic(win) }.as_bool() {
+        return (0, 0, 0, 0);
+    }
+    let mut window = RECT::default();
+    let mut frame = RECT::default();
+    if unsafe { GetWindowRect(win, &mut window) }.is_err()
+        || unsafe {
+            DwmGetWindowAttribute(
+                win,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut frame as *mut _ as *mut _,
+                size_of::<RECT>() as u32,
+            )
+        }
+        .is_err()
+    {
+        return (0, 0, 0, 0);
+    }
+    let insets = (
+        frame.left - window.left,
+        frame.top - window.top,
+        window.right - frame.right,
+        window.bottom - frame.bottom,
+    );
+    if [insets.0, insets.1, insets.2, insets.3]
+        .iter()
+        .all(|&pad| (0..=64).contains(&pad))
+    {
+        insets
+    } else {
+        (0, 0, 0, 0)
+    }
+}
+
+fn expand_for_frame(target: Rect, insets: (i32, i32, i32, i32)) -> Rect {
+    Rect {
+        left: target.left - insets.0,
+        top: target.top - insets.1,
+        right: target.right + insets.2,
+        bottom: target.bottom + insets.3,
+    }
+}
+
+fn position_window(win: HWND, to: Rect) -> Result<(), String> {
     unsafe {
         SetWindowPos(
             win,
@@ -191,6 +307,49 @@ mod tests {
         } else {
             println!("Cross-monitor native probe unavailable: fewer than two identified monitors");
         }
+        assert!(!unsafe { IsWindowVisible(win.0) }.as_bool());
+        assert_eq!(unsafe { GetForegroundWindow() }, foreground);
+    }
+
+    #[test]
+    fn snapping_a_hidden_test_window_never_shows_it_or_changes_foreground() {
+        struct Hidden(HWND);
+        impl Drop for Hidden {
+            fn drop(&mut self) {
+                unsafe { DestroyWindow(self.0) }.expect("destroy test window");
+            }
+        }
+        let win = Hidden(
+            unsafe {
+                CreateWindowExW(
+                    Default::default(),
+                    w!("STATIC"),
+                    w!("Split snap test"),
+                    WS_OVERLAPPEDWINDOW,
+                    -32000,
+                    -32000,
+                    400,
+                    300,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }
+            .expect("create hidden test window"),
+        );
+        let foreground = unsafe { GetForegroundWindow() };
+        let screen = monitors().into_iter().next().expect("at least one monitor");
+        let id = if screen.path.is_empty() {
+            screen.name.as_str()
+        } else {
+            screen.path.as_str()
+        };
+        place(win.0, Some(id), Some(Position::Left), Some(65)).unwrap();
+        let mut after = RECT::default();
+        unsafe { GetWindowRect(win.0, &mut after) }.unwrap();
+        let expected = region_rect(screen.work, Position::Left, 65);
+        assert_eq!(rect(after), expected);
         assert!(!unsafe { IsWindowVisible(win.0) }.as_bool());
         assert_eq!(unsafe { GetForegroundWindow() }, foreground);
     }

@@ -1,4 +1,5 @@
 import type { MonitorOption } from '../features/display/monitor-options';
+import { activeSplit } from '../features/display/split-controller';
 import { APP_ACTIONS, appRequest } from '../features/apps/keys';
 import { windowsParam, windowParam, titleParam } from '../features/apps/window-params';
 import { appParam } from '../features/apps/picker.svelte';
@@ -18,6 +19,22 @@ const TITLES = {
 
 let screens: MonitorOption[] = [];
 
+const positionParam: Param = {
+  key: 'position',
+  label: 'Position',
+  type: 'select',
+  default: '',
+  suggestions: [
+    { value: '', label: 'Keep position' },
+    { value: 'beside', label: 'Beside dashboard' },
+    { value: 'left', label: 'Left half' },
+    { value: 'right', label: 'Right half' },
+    { value: 'top', label: 'Top half' },
+    { value: 'bottom', label: 'Bottom half' },
+    { value: 'full', label: 'Maximize' },
+  ],
+};
+
 const displayParam: Param = {
   key: 'display',
   label: 'Display',
@@ -34,6 +51,7 @@ const displayParam: Param = {
   refresh: async () => {
     screens = await monitorChoices();
   },
+  visible: (args) => args.position !== 'beside',
 };
 
 const hideParam: Param = {
@@ -55,13 +73,14 @@ const forceParam = (label: string): Param => ({
 });
 
 const PARAMS: Record<(typeof APP_ACTIONS)[number], Param[]> = {
-  open: [appParam],
-  focus: [appParam, windowsParam, windowParam, titleParam, displayParam],
+  open: [appParam, positionParam, displayParam],
+  focus: [appParam, windowsParam, windowParam, titleParam, positionParam, displayParam],
   toggle: [
     appParam,
     windowsParam,
     windowParam,
     titleParam,
+    positionParam,
     displayParam,
     hideParam,
     forceParam('Force close'),
@@ -83,7 +102,7 @@ export const appsPlugin: Plugin = {
         params: PARAMS[op],
         run: async (args) => {
           try {
-            await runAppCommand(appRequest(op, args));
+            await runAppCommand(appRequest(op, args, activeSplit()));
           } catch (error) {
             // The native side answers with a short title such as "Couldn't close Discord".
             throw new ActionFailure(

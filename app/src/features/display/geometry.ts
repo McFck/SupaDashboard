@@ -1,6 +1,7 @@
 // Pure dashboard window geometry and placement policy: monitor choice, work-area clamping, first-launch size.
 import type { Page, Settings } from '../settings/schema';
 import { matchMonitor } from './monitor-identity';
+import type { SplitSpec } from './split';
 
 /** Physical pixels, as Tauri reports outer window and monitor rectangles. */
 export type Geometry = { x: number; y: number; width: number; height: number };
@@ -13,7 +14,9 @@ export type MonitorGeometry = {
   scaleFactor: number;
 };
 
-export type DisplayRequest = Pick<Settings['display'], 'monitor' | 'fullscreen' | 'alwaysOnTop'>;
+export type DisplayRequest = Pick<Settings['display'], 'monitor' | 'fullscreen' | 'alwaysOnTop'> & {
+  split?: SplitSpec | null;
+};
 
 const I32_MAX = 2_147_483_647;
 const I32_MIN = -2_147_483_648;

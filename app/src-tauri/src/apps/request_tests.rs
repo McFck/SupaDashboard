@@ -1,4 +1,4 @@
-use super::model::{Request, Windows, parse_request};
+use super::model::{Position, Request, Windows, parse_request};
 
 #[test]
 fn quit_cannot_force_termination_or_pretend_to_target_one_window() {
@@ -46,4 +46,31 @@ fn window_selection_defaults_and_validation_protect_the_native_boundary() {
     let command = parse(serde_json::json!({"windows":"window", "title":"Friends List"})).unwrap();
     assert_eq!(command.windows, Windows::Window);
     assert_eq!(command.title, "friends list");
+}
+
+#[test]
+fn position_and_split_size_are_validated_at_the_native_boundary() {
+    let parse = |raw: serde_json::Value| {
+        serde_json::from_value::<Request>(raw)
+            .map_err(|e| e.to_string())
+            .and_then(parse_request)
+    };
+    for bad in [
+        serde_json::json!({"op":"focus", "app":"aumid:Chrome", "position":"center"}),
+        serde_json::json!({"op":"minimize", "app":"aumid:Chrome", "position":"left"}),
+        serde_json::json!({"op":"close", "app":"aumid:Chrome", "position":"right"}),
+        serde_json::json!({"op":"quit", "app":"aumid:Chrome", "position":"full"}),
+        serde_json::json!({"op":"focus", "app":"aumid:Chrome", "splitSize":50}),
+        serde_json::json!({"op":"focus", "app":"aumid:Chrome", "position":"full", "splitSize":50}),
+        serde_json::json!({"op":"focus", "app":"aumid:Chrome", "position":"left", "splitSize":10}),
+        serde_json::json!({"op":"focus", "app":"aumid:Chrome", "position":"left", "splitSize":90}),
+    ] {
+        assert!(parse(bad.clone()).is_err(), "{bad}");
+    }
+    let command = parse(
+        serde_json::json!({"op":"focus", "app":"aumid:Chrome", "position":"left", "splitSize":65}),
+    )
+    .unwrap();
+    assert_eq!(command.position, Some(Position::Left));
+    assert_eq!(command.split_size, Some(65));
 }

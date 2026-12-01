@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 const MAX_KEY: usize = 1024;
+const MIN_SPLIT: u8 = 15;
+const MAX_SPLIT: u8 = 85;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -42,6 +44,16 @@ pub enum Windows {
     Window,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Position {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Full,
+}
+
 /// The raw `app_command` payload.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +62,10 @@ pub struct Request {
     pub app: String,
     #[serde(default)]
     pub display: Option<String>,
+    #[serde(default)]
+    pub position: Option<Position>,
+    #[serde(default, rename = "splitSize")]
+    pub split_size: Option<u8>,
     #[serde(default)]
     pub hide: Hide,
     #[serde(default)]
@@ -64,8 +80,10 @@ pub struct Request {
 pub struct Command {
     pub op: Op,
     pub key: Key,
-    /// A monitor device path; the caller checks it against the current monitors.
+    /// A monitor device path or GDI name; the caller checks it against the current monitors.
     pub display: Option<String>,
+    pub position: Option<Position>,
+    pub split_size: Option<u8>,
     pub hide: Hide,
     pub force: bool,
     pub windows: Windows,
@@ -118,10 +136,23 @@ pub fn parse_request(request: Request) -> Result<Command, String> {
     {
         return Err("Force close requires All windows".into());
     }
+    if request.position.is_some() && !matches!(request.op, Op::Open | Op::Focus | Op::Toggle) {
+        return Err("This action cannot move a window".into());
+    }
+    if let Some(size) = request.split_size
+        && (!matches!(
+            request.position,
+            Some(Position::Left | Position::Right | Position::Top | Position::Bottom)
+        ) || !(MIN_SPLIT..=MAX_SPLIT).contains(&size))
+    {
+        return Err("The split size is not valid".into());
+    }
     Ok(Command {
         op: request.op,
         key: parse_key(&request.app)?,
         display: request.display.filter(|path| !path.is_empty()),
+        position: request.position,
+        split_size: request.split_size,
         hide: request.hide,
         force: request.force,
         windows: request.windows,
@@ -254,6 +285,37 @@ pub fn relocate(rect: Rect, from: Rect, to: Rect) -> Rect {
     }
 }
 
+/// Exact integer split of `area`; opposite sides (`p` and `100 - p`) always meet with zero gap and zero overlap.
+pub fn region_rect(area: Rect, position: Position, size: u8) -> Rect {
+    let pct = i64::from(size.clamp(MIN_SPLIT, MAX_SPLIT));
+    let split = |total: i32, first_pct: i64| -> i32 {
+        let span = total.max(1);
+        if span <= 1 {
+            return span;
+        }
+        ((i64::from(span) * first_pct + 50) / 100).clamp(1, i64::from(span - 1)) as i32
+    };
+    match position {
+        Position::Full => area,
+        Position::Left => Rect {
+            right: area.left + split(area.width(), pct),
+            ..area
+        },
+        Position::Right => Rect {
+            left: area.left + split(area.width(), 100 - pct),
+            ..area
+        },
+        Position::Top => Rect {
+            bottom: area.top + split(area.height(), pct),
+            ..area
+        },
+        Position::Bottom => Rect {
+            top: area.top + split(area.height(), 100 - pct),
+            ..area
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +325,8 @@ mod tests {
             op: Op::Focus,
             app: app.into(),
             display: None,
+            position: None,
+            split_size: None,
             hide: Hide::Minimize,
             force: false,
             windows: Windows::All,
@@ -491,5 +555,39 @@ mod tests {
         assert_eq!(slug("КОНТУР.КОННЕКТ.EXE"), slug("Контур.Коннект.exe"));
         assert_ne!(slug("Контур.Коннект.exe"), slug("Толк.exe"));
         assert_eq!(slug("Контур2.exe"), "2");
+    }
+
+    #[test]
+    fn region_rect_partitions_odd_and_negative_work_areas_with_no_gap_or_overlap() {
+        let areas = [
+            Rect {
+                left: 0,
+                top: 0,
+                right: 2560,
+                bottom: 720,
+            },
+            Rect {
+                left: -1921,
+                top: -1081,
+                right: 0,
+                bottom: -40,
+            },
+        ];
+        for area in areas {
+            for pct in [25u8, 33, 40, 50, 67, 75] {
+                let left = region_rect(area, Position::Left, pct);
+                let right = region_rect(area, Position::Right, 100 - pct);
+                assert_eq!(left.left, area.left);
+                assert_eq!(left.right, right.left);
+                assert_eq!(right.right, area.right);
+                assert_eq!(left.top, area.top);
+                assert_eq!(left.bottom, area.bottom);
+                let top = region_rect(area, Position::Top, pct);
+                let bottom = region_rect(area, Position::Bottom, 100 - pct);
+                assert_eq!(top.top, area.top);
+                assert_eq!(top.bottom, bottom.top);
+                assert_eq!(bottom.bottom, area.bottom);
+            }
+        }
     }
 }

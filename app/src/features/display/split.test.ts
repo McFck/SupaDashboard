@@ -1,0 +1,267 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Window } from '@tauri-apps/api/window';
+import type { WindowStateStore } from '../../platform/window';
+import { VariableStore } from '../automation/variables';
+import { PageController } from '../layout/page-controller';
+import type { Page } from '../settings/schema';
+import type { Geometry, MonitorGeometry } from './geometry';
+import { DisplayController } from './display';
+import {
+  companionRegion,
+  oppositeSide,
+  parseSplitAction,
+  splitRect,
+  type ActiveSplit,
+  type SplitSide,
+} from './split';
+import { SplitController } from './split-controller';
+
+const native = vi.hoisted(() => ({
+  screens: [] as MonitorGeometry[],
+  bounds: { x: 10, y: 10, width: 400, height: 300 } as Geometry,
+}));
+
+vi.mock('../../platform/window', () => ({
+  connectedMonitors: async () => ({ screens: native.screens, current: null, primary: null }),
+  readWindowBounds: async () => native.bounds,
+  setDashboardBounds: async (bounds: Geometry) => (native.bounds = bounds),
+  setDashboardInteractionMode: async () => {},
+  setDashboardMonitor: async () => false,
+  dashboardMonitorBlocked: async () => false,
+  setDashboardShown: async () => {},
+}));
+
+const page = (id: string): Page => ({
+  id,
+  name: id,
+  rows: 3,
+  cols: 4,
+  size: 100,
+  sizing: 'auto',
+  gap: 10,
+  items: [],
+});
+
+describe('split geometry and request validation', () => {
+  it('partitions work areas with zero gap and zero overlap across odd sizes and negative origins', () => {
+    const monitors: MonitorGeometry[] = [
+      {
+        name: 'xeneon',
+        position: { x: 0, y: 0 },
+        size: { width: 2560, height: 720 },
+        workArea: { position: { x: 0, y: 0 }, size: { width: 2560, height: 720 } },
+        scaleFactor: 1,
+      },
+      {
+        name: 'odd-left',
+        position: { x: -1921, y: -1081 },
+        size: { width: 1921, height: 1081 },
+        workArea: { position: { x: -1921, y: -1081 }, size: { width: 1921, height: 1041 } },
+        scaleFactor: 1.5,
+      },
+    ];
+    for (const monitor of monitors) {
+      const work = monitor.workArea;
+      for (const side of ['left', 'right', 'top', 'bottom'] as SplitSide[]) {
+        for (const size of [25, 33, 40, 50, 67, 75]) {
+          const dashboard = splitRect(monitor, { side, size });
+          const companion = splitRect(monitor, { side: oppositeSide(side), size: 100 - size });
+          if (side === 'left' || side === 'right') {
+            const left = side === 'left' ? dashboard : companion;
+            const right = side === 'right' ? dashboard : companion;
+            expect(left.x).toBe(work.position.x);
+            expect(left.x + left.width).toBe(right.x);
+            expect(left.width + right.width).toBe(work.size.width);
+            expect(left.height).toBe(work.size.height);
+            expect(right.height).toBe(work.size.height);
+          } else {
+            const top = side === 'top' ? dashboard : companion;
+            const bottom = side === 'bottom' ? dashboard : companion;
+            expect(top.y).toBe(work.position.y);
+            expect(top.y + top.height).toBe(bottom.y);
+            expect(top.height + bottom.height).toBe(work.size.height);
+            expect(top.width).toBe(work.size.width);
+            expect(bottom.width).toBe(work.size.width);
+          }
+        }
+      }
+    }
+  });
+
+  it('rejects malformed split modes, sides and out-of-range sizes', () => {
+    for (const bad of [
+      { mode: 'float' },
+      { mode: 'enter', side: 'center' },
+      { mode: 'enter', side: 'right', size: 10 },
+      { mode: 'enter', side: 'right', size: 90 },
+      { mode: 'enter', side: 'right', size: '50.5' },
+      { mode: 'enter', side: 'right', size: 'wide' },
+    ]) {
+      expect(() => parseSplitAction(bad)).toThrow();
+    }
+    expect(parseSplitAction({})).toEqual({
+      mode: 'toggle',
+      spec: { side: 'right', size: 50 },
+      page: undefined,
+    });
+    expect(parseSplitAction({ mode: 'exit', side: 'invalid', size: 999 })).toEqual({
+      mode: 'exit',
+    });
+    expect(companionRegion({ side: 'right', size: 35, monitor: 'M2' })).toEqual({
+      display: 'M2',
+      position: 'left',
+      splitSize: 65,
+    });
+  });
+});
+
+describe('SplitController', () => {
+  function fixture() {
+    const deck = { pages: [page('home'), page('compact')], activePage: 'home' };
+    const variables = new VariableStore();
+    variables.define(
+      {
+        id: 'display.split',
+        name: 'Split screen',
+        type: 'boolean',
+        initialValue: false,
+        persistent: false,
+        readOnly: true,
+        owner: 'core',
+      },
+      'core',
+    );
+    const pages = new PageController({
+      getDeck: () => deck,
+      isOwner: () => true,
+      onChange: () => {},
+      emitEvent: async () => {},
+      onEventFailure: () => {},
+    });
+    let live: ActiveSplit | null = null;
+    const applyDisplay = vi.fn(async (spec) => {
+      live = spec ? { ...spec, monitor: '\\\\?\\display#edge' } : null;
+      return live;
+    });
+    const controller = new SplitController({
+      isOwner: () => true,
+      pages,
+      getPages: () => deck.pages,
+      variables,
+      applyDisplay,
+      readDisplaySplit: () => live,
+    });
+    return { deck, variables, pages, applyDisplay, controller };
+  }
+
+  it('toggles split on and off, switches sides cleanly, syncs display.split and restores the prior page', async () => {
+    const { variables, pages, controller } = fixture();
+    await controller.run({ mode: 'toggle', side: 'right', size: '35', page: 'compact' });
+    expect(variables.getValue('display.split')).toBe(true);
+    expect(pages.activePage).toBe('compact');
+    expect(controller.active()).toEqual({
+      side: 'right',
+      size: 35,
+      monitor: '\\\\?\\display#edge',
+    });
+
+    // Toggling a different side/size switches directly without losing the original return page.
+    await controller.run({ mode: 'toggle', side: 'left', size: '50' });
+    expect(variables.getValue('display.split')).toBe(true);
+    expect(controller.active()).toEqual({ side: 'left', size: 50, monitor: '\\\\?\\display#edge' });
+
+    // Pressing the matching toggle again exits split and returns to the original page.
+    await controller.run({ mode: 'toggle', side: 'left', size: '50' });
+    expect(variables.getValue('display.split')).toBe(false);
+    expect(controller.active()).toBeNull();
+    expect(pages.activePage).toBe('home');
+  });
+
+  it('ignores a deleted return page on exit instead of throwing', async () => {
+    const { deck, pages, controller } = fixture();
+    await controller.run({ mode: 'enter', side: 'right', size: '40', page: 'compact' });
+    deck.pages = [deck.pages[1]];
+    await controller.run({ mode: 'exit' });
+    expect(pages.activePage).toBe('compact');
+    expect(controller.active()).toBeNull();
+  });
+});
+
+describe('DisplayController split transitions', () => {
+  let controller: DisplayController;
+  beforeEach(() => {
+    native.screens = [
+      {
+        name: 'screen',
+        position: { x: 0, y: 0 },
+        size: { width: 1920, height: 1080 },
+        workArea: { position: { x: 0, y: 0 }, size: { width: 1920, height: 1040 } },
+        scaleFactor: 1.5,
+      },
+    ];
+    native.bounds = { x: 50, y: 50, width: 600, height: 400 };
+  });
+  afterEach(() => controller?.dispose());
+
+  it('enters and exits split from windowed and fullscreen modes without overwriting saved windowed bounds', async () => {
+    const setMinSize = vi.fn(async () => {});
+    const setAlwaysOnTop = vi.fn(async () => {});
+    const win = {
+      isAlwaysOnTop: async () => false,
+      setAlwaysOnTop,
+      setMinSize,
+      scaleFactor: async () => 1.5,
+      onMoved: async () => () => {},
+      onResized: async () => () => {},
+      onScaleChanged: async () => () => {},
+    } as unknown as Window;
+    const stored: Record<string, unknown> = {};
+    const store = {
+      get: async (key: string) =>
+        key === 'dashboard' ? { x: 50, y: 50, width: 600, height: 400 } : stored[key],
+      set: async (key: string, value: unknown) => {
+        stored[key] = value;
+      },
+    } as unknown as WindowStateStore;
+    const lockedStates: boolean[] = [];
+    controller = new DisplayController(
+      win,
+      store,
+      () => false,
+      (locked) => lockedStates.push(locked),
+    );
+    const deck = { cols: 6, rows: 3, size: 112, gap: 14 } as Page;
+    const base = { monitor: null, fullscreen: false, alwaysOnTop: false };
+    await controller.start(base, deck, 34);
+    const remembered = { ...native.bounds };
+
+    // Windowed -> Split: unlocks minSize, places in right 40% of workArea, keeps saved windowed bounds untouched.
+    const entered = await controller.setSplit({ side: 'right', size: 40 });
+    expect(entered).toEqual({ side: 'right', size: 40, monitor: 'screen' });
+    expect(setMinSize).toHaveBeenLastCalledWith(null);
+    expect(native.bounds).toEqual({ x: 1152, y: 0, width: 768, height: 1040 });
+    expect(stored.dashboard).toEqual(remembered);
+    expect(lockedStates.at(-1)).toBe(true);
+
+    // Split -> Windowed: restores exact remembered windowed bounds and grid minimum.
+    expect(await controller.setSplit(null)).toBeNull();
+    expect(native.bounds).toEqual(remembered);
+    expect(setMinSize).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 579, height: 351 }),
+    );
+    expect(lockedStates.at(-1)).toBe(false);
+
+    // Fullscreen -> Split -> Fullscreen -> Windowed keeps original windowed bounds intact.
+    await controller.request({ ...base, fullscreen: true });
+    expect(native.bounds).toEqual({ x: 0, y: 0, width: 1920, height: 1080 });
+    await controller.setSplit({ side: 'left', size: 30 });
+    expect(native.bounds).toEqual({ x: 0, y: 0, width: 576, height: 1040 });
+    // Settings updates while split preserve the active runtime split.
+    await controller.request({ ...base, fullscreen: true, alwaysOnTop: true });
+    expect(native.bounds).toEqual({ x: 0, y: 0, width: 576, height: 1040 });
+    await controller.setSplit(null);
+    expect(native.bounds).toEqual({ x: 0, y: 0, width: 1920, height: 1080 });
+    await controller.request(base);
+    expect(native.bounds).toEqual(remembered);
+  });
+});

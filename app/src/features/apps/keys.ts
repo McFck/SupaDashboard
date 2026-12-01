@@ -1,11 +1,14 @@
 // App keys and the arguments of app actions. The native side validates again; this fails early with a short title.
 import { walkSteps, type Predicate } from '../automation/scenario';
 import type { ControlConfig } from '../controls/model';
+import { companionRegion, type ActiveSplit } from '../display/split';
 import { readWindowSelection, type WindowSelection } from './window-selection';
 
 const MAX_KEY = 1024;
 export const APP_ACTIONS = ['open', 'focus', 'toggle', 'minimize', 'close', 'quit'] as const;
 export type AppOp = (typeof APP_ACTIONS)[number];
+const APP_POSITIONS = ['left', 'right', 'top', 'bottom', 'full'] as const;
+export type AppPosition = (typeof APP_POSITIONS)[number];
 
 export const APP_STATES = [
   { value: 'running', label: 'Running' },
@@ -20,6 +23,8 @@ export type AppRequest = {
   op: AppOp;
   app: string;
   display?: string;
+  position?: AppPosition;
+  splitSize?: number;
   hide?: 'minimize' | 'close';
   force?: boolean;
   windows?: 'main' | 'all' | 'title' | 'window';
@@ -186,7 +191,11 @@ export function formatAppVariableName(id: string, resolvedAppName?: string): str
     : `${app} · ${state}`;
 }
 
-export function appRequest(op: AppOp, args: Record<string, unknown>): AppRequest {
+export function appRequest(
+  op: AppOp,
+  args: Record<string, unknown>,
+  split: ActiveSplit | null = null,
+): AppRequest {
   if (!isAppKey(args.app)) {
     throw new Error('Choose an app');
   }
@@ -218,7 +227,30 @@ export function appRequest(op: AppOp, args: Record<string, unknown>): AppRequest
     request.windows = selection.windows;
     request.title = title;
   }
-  if (typeof args.display === 'string' && args.display) {
+  const rawPosition = args.position;
+  if (rawPosition !== undefined && rawPosition !== '') {
+    if (op !== 'open' && op !== 'focus' && op !== 'toggle') {
+      throw new Error('This action cannot move a window');
+    }
+    if (rawPosition === 'beside') {
+      if (split) {
+        const region = companionRegion(split);
+        if (region.display) {
+          request.display = region.display;
+        }
+        request.position = region.position;
+        request.splitSize = region.splitSize;
+      }
+    } else if (
+      typeof rawPosition === 'string' &&
+      (APP_POSITIONS as readonly string[]).includes(rawPosition)
+    ) {
+      request.position = rawPosition as AppPosition;
+    } else {
+      throw new Error('Choose a position');
+    }
+  }
+  if (rawPosition !== 'beside' && typeof args.display === 'string' && args.display) {
     request.display = args.display;
   }
   if (args.hide === 'close') {

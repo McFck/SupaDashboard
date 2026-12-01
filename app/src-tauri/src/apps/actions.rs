@@ -1,7 +1,7 @@
 //! What app commands do to windows: launch, focus, move to a display, minimize, close.
 use super::identity::{Matcher, init_com};
-use super::model::{Command, Hide, Op, Plan, Win, is_app_window, plan_toggle};
-use super::placement::move_to;
+use super::model::{Command, Hide, Op, Plan, Position, Win, is_app_window, plan_toggle};
+use super::placement::{matches_monitor, place};
 use super::selection::{select, toggle_facts};
 use super::windows::{Scan, hwnd};
 use std::mem::size_of;
@@ -143,24 +143,43 @@ fn bring_to_front(win: HWND) -> bool {
     alt_tap() && front()
 }
 
+#[derive(Clone, Copy)]
+struct Placement<'a> {
+    display: Option<&'a str>,
+    position: Option<Position>,
+    split_size: Option<u8>,
+}
+
+impl Placement<'_> {
+    fn active(&self) -> bool {
+        self.display.is_some() || self.position.is_some()
+    }
+}
+
 /// Show first: tray apps can restore their saved position while taking focus.
-fn reveal(win: &Win, display: Option<&str>, label: &str) -> Result<(), String> {
+fn reveal(win: &Win, placement: Placement<'_>, label: &str) -> Result<(), String> {
     let handle = hwnd(win);
     if !bring_to_front(handle) {
         return Err(format!("Couldn't bring {label} to front"));
     }
-    if let Some(path) = display {
-        move_to(handle, path).map_err(|_| format!("Couldn't move {label}"))?;
+    if placement.active() {
+        place(
+            handle,
+            placement.display,
+            placement.position,
+            placement.split_size,
+        )
+        .map_err(|_| format!("Couldn't move {label}"))?;
     }
     Ok(())
 }
 
-fn reveal_selected(wins: &[Win], display: Option<&str>, label: &str) -> Result<(), String> {
+fn reveal_selected(wins: &[Win], placement: Placement<'_>, label: &str) -> Result<(), String> {
     // Restore each window through the same path, back to front, so the most recently active window ends up in front.
     for win in wins.iter().rev() {
-        reveal(win, display, label)?;
+        reveal(win, placement, label)?;
     }
-    if let Some(path) = display {
+    if placement.active() {
         // Telegram, Discord and Steam may apply saved bounds after their first show.
         for delay in [250, 750] {
             std::thread::sleep(Duration::from_millis(delay));
@@ -169,7 +188,13 @@ fn reveal_selected(wins: &[Win], display: Option<&str>, label: &str) -> Result<(
                 if unsafe { IsWindowVisible(handle) }.as_bool()
                     && !unsafe { IsIconic(handle) }.as_bool()
                 {
-                    move_to(handle, path).map_err(|_| format!("Couldn't move {label}"))?;
+                    place(
+                        handle,
+                        placement.display,
+                        placement.position,
+                        placement.split_size,
+                    )
+                    .map_err(|_| format!("Couldn't move {label}"))?;
                 }
             }
         }
@@ -280,11 +305,16 @@ pub fn execute(command: &Command, matcher: &Matcher) -> Result<(), String> {
     let mut scan = Scan::new(&mut names);
     let wins = scan.windows(matcher);
     let running = !wins.is_empty() || !scan.pids(matcher).is_empty();
-    let display = command.display.as_deref().filter(|path| {
+    let display = command.display.as_deref().filter(|id| {
         scan.monitors()
             .iter()
-            .any(|monitor| monitor.path.eq_ignore_ascii_case(path))
+            .any(|monitor| matches_monitor(monitor, id))
     });
+    let placement = Placement {
+        display,
+        position: command.position,
+        split_size: command.split_size,
+    };
     let label = matcher.label.as_str();
     let shown = top(&wins);
     let selected = select(&wins, command.windows, &command.title);
@@ -297,9 +327,9 @@ pub fn execute(command: &Command, matcher: &Matcher) -> Result<(), String> {
     let reveal_targets = |scan: &mut Scan| {
         if selected.is_empty() {
             let opened = launch_and_wait(scan.names, matcher, command)?;
-            reveal_selected(&opened, display, label)
+            reveal_selected(&opened, placement, label)
         } else {
-            reveal_selected(&selected, display, label)
+            reveal_selected(&selected, placement, label)
         }
     };
     match command.op {
@@ -307,7 +337,7 @@ pub fn execute(command: &Command, matcher: &Matcher) -> Result<(), String> {
         Op::Open if running => Ok(()),
         Op::Open => {
             guard_focus()?;
-            if display.is_some() {
+            if placement.active() {
                 reveal_targets(&mut scan)
             } else {
                 launch(matcher)
@@ -324,7 +354,7 @@ pub fn execute(command: &Command, matcher: &Matcher) -> Result<(), String> {
                 guard_focus()?;
             }
             match plan {
-                Plan::Launch if display.is_none() => launch(matcher),
+                Plan::Launch if !placement.active() => launch(matcher),
                 Plan::Launch | Plan::Restore | Plan::Raise => reveal_targets(&mut scan),
                 Plan::Hide => match command.hide {
                     Hide::Minimize => minimize(&selected, label),
