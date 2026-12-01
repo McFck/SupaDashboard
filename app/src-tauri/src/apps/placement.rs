@@ -2,18 +2,108 @@
 use super::model::{Position, Rect, region_rect, relocate};
 use super::windows::{Monitor, monitors, rect};
 use std::mem::size_of;
+use std::sync::{LazyLock, Mutex};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsIconic, IsWindowVisible,
-    IsZoomed, SW_MAXIMIZE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPlacement,
-    SetWindowPos, ShowWindow, WINDOWPLACEMENT, WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST,
+    HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, IsZoomed, SW_MAXIMIZE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPlacement, SetWindowPos,
+    ShowWindow, WINDOWPLACEMENT, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
+
+/// Windows temporarily promoted to topmost so a split companion sits above the Windows taskbar.
+static SPLIT_TOPMOST: LazyLock<Mutex<Vec<isize>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 pub fn matches_monitor(monitor: &Monitor, id: &str) -> bool {
     (!monitor.path.is_empty() && monitor.path.eq_ignore_ascii_case(id))
         || monitor.name.eq_ignore_ascii_case(id)
+}
+
+fn is_topmost(win: HWND) -> bool {
+    (unsafe { GetWindowLongPtrW(win, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0) != 0
+}
+
+fn track_split_topmost(win: HWND) -> bool {
+    if !unsafe { IsWindowVisible(win) }.as_bool() || unsafe { IsIconic(win) }.as_bool() {
+        return false;
+    }
+    let raw = win.0 as isize;
+    if let Ok(mut tracked) = SPLIT_TOPMOST.lock() {
+        tracked.retain(|&id| unsafe { IsWindow(Some(HWND(id as *mut _))) }.as_bool());
+        if !tracked.contains(&raw) && !is_topmost(win) {
+            tracked.push(raw);
+        }
+    }
+    true
+}
+
+pub fn release_split_topmost() {
+    release_split_topmost_except(&[]);
+}
+
+pub fn release_split_topmost_except(keep: &[HWND]) {
+    let keep_ids: Vec<isize> = keep.iter().map(|win| win.0 as isize).collect();
+    let released = match SPLIT_TOPMOST.lock() {
+        Ok(mut tracked) => {
+            let mut released = Vec::new();
+            tracked.retain(|&id| {
+                if keep_ids.contains(&id) {
+                    true
+                } else {
+                    released.push(id);
+                    false
+                }
+            });
+            released
+        }
+        Err(_) => return,
+    };
+    for raw in released {
+        let handle = HWND(raw as *mut _);
+        if unsafe { IsWindow(Some(handle)) }.as_bool() {
+            let _ = unsafe {
+                SetWindowPos(
+                    handle,
+                    Some(HWND_NOTOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )
+            };
+        }
+    }
+}
+
+/// Keeps visible split-companion windows above an Explorer taskbar that re-raised itself.
+pub fn check_split_topmost() {
+    let handles: Vec<HWND> = match SPLIT_TOPMOST.lock() {
+        Ok(mut tracked) => {
+            tracked.retain(|&id| unsafe { IsWindow(Some(HWND(id as *mut _))) }.as_bool());
+            tracked.iter().map(|&id| HWND(id as *mut _)).collect()
+        }
+        Err(_) => return,
+    };
+    for handle in handles {
+        if crate::dashboard::z_order::visible_topmost(handle)
+            && crate::dashboard::z_order::taskbar_above(handle)
+        {
+            let _ = unsafe {
+                SetWindowPos(
+                    handle,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )
+            };
+        }
+    }
 }
 
 pub fn place(
@@ -48,17 +138,24 @@ pub fn place(
         }
         return Ok(());
     }
-    let desired = region_rect(target.work, pos, split_size.unwrap_or(50));
+    // Split snaps partition the full monitor rectangle alongside the dashboard so both cover the taskbar.
+    let area = if split_size.is_some() {
+        target.rect
+    } else {
+        target.work
+    };
+    let topmost = split_size.is_some() && track_split_topmost(win);
+    let desired = region_rect(area, pos, split_size.unwrap_or(50));
     unmaximize(win)?;
     let before = unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) };
-    position_window(win, expand_for_frame(desired, frame_insets(win)))?;
+    position_window(win, expand_for_frame(desired, frame_insets(win)), topmost)?;
     // Moving across monitors with different DPI scales both the rect and DWM's invisible border.
     let expected = expand_for_frame(desired, frame_insets(win));
     let mut actual = RECT::default();
     if unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) } != before
         || unsafe { GetWindowRect(win, &mut actual) }.is_ok_and(|_| rect(actual) != expected)
     {
-        position_window(win, expected)?;
+        position_window(win, expected, topmost)?;
     }
     Ok(())
 }
@@ -88,7 +185,7 @@ fn move_to_monitor(win: HWND, screens: &[Monitor], target: &Monitor) -> Result<(
     let maximized = unsafe { IsZoomed(win) }.as_bool();
     if rect(bounds) == source.rect && !maximized {
         // Preserve borderless fullscreen on the destination monitor.
-        return position_window(win, target.rect);
+        return position_window(win, target.rect, false);
     }
     let mut placement = WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,
@@ -122,7 +219,7 @@ fn move_to_monitor(win: HWND, screens: &[Monitor], target: &Monitor) -> Result<(
         restored.flags = Default::default();
         unsafe { SetWindowPlacement(win, &restored) }.map_err(|error| error.message())?;
     }
-    position_window(win, moved)?;
+    position_window(win, moved, false)?;
     if maximized {
         let (tx, ty) = offset(target);
         placement.rcNormalPosition = RECT {
@@ -195,16 +292,22 @@ fn expand_for_frame(target: Rect, insets: (i32, i32, i32, i32)) -> Rect {
     }
 }
 
-fn position_window(win: HWND, to: Rect) -> Result<(), String> {
+fn position_window(win: HWND, to: Rect, topmost: bool) -> Result<(), String> {
+    let insert_after = if topmost { Some(HWND_TOPMOST) } else { None };
+    let flags = if topmost {
+        SWP_NOACTIVATE
+    } else {
+        SWP_NOZORDER | SWP_NOACTIVATE
+    };
     unsafe {
         SetWindowPos(
             win,
-            None,
+            insert_after,
             to.left,
             to.top,
             to.width(),
             to.height(),
-            SWP_NOZORDER | SWP_NOACTIVATE,
+            flags,
         )
     }
     .map_err(|error| error.message())
@@ -348,8 +451,12 @@ mod tests {
         place(win.0, Some(id), Some(Position::Left), Some(65)).unwrap();
         let mut after = RECT::default();
         unsafe { GetWindowRect(win.0, &mut after) }.unwrap();
-        let expected = region_rect(screen.work, Position::Left, 65);
+        let expected = region_rect(screen.rect, Position::Left, 65);
         assert_eq!(rect(after), expected);
+        assert!(!is_topmost(win.0));
+        place(win.0, Some(id), Some(Position::Right), None).unwrap();
+        unsafe { GetWindowRect(win.0, &mut after) }.unwrap();
+        assert_eq!(rect(after), region_rect(screen.work, Position::Right, 50));
         assert!(!unsafe { IsWindowVisible(win.0) }.as_bool());
         assert_eq!(unsafe { GetForegroundWindow() }, foreground);
     }

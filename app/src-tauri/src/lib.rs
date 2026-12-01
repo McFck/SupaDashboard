@@ -163,11 +163,17 @@ pub fn run() {
             apps::app_windows,
             apps::apps_watch,
             apps::apps_unwatch,
+            apps::apps_release_split_topmost,
             media::media_command,
             media::media_sessions_subscribe,
             media::media_sessions_unsubscribe,
             media::media_artwork_resolve,
         ])
-        .run(context)
-        .expect("error while building tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                apps::placement::release_split_topmost();
+            }
+        });
 }

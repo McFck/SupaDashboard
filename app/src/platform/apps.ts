@@ -132,6 +132,9 @@ export async function listAppWindows(app: string): Promise<string[]> {
 
 export const runAppCommand = (request: AppRequest) => invoke<void>('app_command', { request });
 
+export const releaseSplitTopmost = () =>
+  isTauri() ? invoke<void>('apps_release_split_topmost') : Promise.resolve();
+
 export type AppsLink = {
   watch(keys: string[], selections: AppWindowSelection[]): void;
   stop(): void;

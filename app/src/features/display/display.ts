@@ -195,7 +195,7 @@ export class DisplayController {
         startup.screens,
         startup.current,
         initialRequest.split,
-        initialRequest.fullscreen || initialRequest.alwaysOnTop,
+        locked || initialRequest.alwaysOnTop,
       );
     } else {
       await this.window.setTopmost(initialRequest.alwaysOnTop);
@@ -231,7 +231,7 @@ export class DisplayController {
   private async apply(request: ResolvedRequest) {
     const last = this.applied;
     const locked = request.fullscreen || !!request.split;
-    const topmost = request.fullscreen || request.alwaysOnTop;
+    const topmost = locked || request.alwaysOnTop;
     this.windowed.selected = request.monitor;
     const snapshot = await resolveTarget(request.monitor);
     const { screens, current, target } = snapshot;

@@ -6,7 +6,7 @@ mod icons;
 pub mod identity;
 mod list;
 mod model;
-mod placement;
+pub mod placement;
 mod quit;
 #[cfg(test)]
 mod request_tests;
@@ -125,4 +125,9 @@ pub async fn apps_watch(
 #[tauri::command]
 pub fn apps_unwatch(hub: State<'_, AppsHub>) {
     hub.unwatch();
+}
+
+#[tauri::command]
+pub fn apps_release_split_topmost() {
+    placement::release_split_topmost();
 }

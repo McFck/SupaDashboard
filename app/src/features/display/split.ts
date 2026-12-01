@@ -104,22 +104,12 @@ function splitPixels(total: number, firstPercent: number) {
   return Math.max(1, Math.min(span - 1, Math.floor((span * firstPercent + 50) / 100)));
 }
 
-function splitWorkArea(monitor: Pick<MonitorGeometry, 'workArea' | 'position' | 'size'>): Geometry {
-  const { position, size } = monitor.workArea;
-  const width = Math.floor(size.width);
-  const height = Math.floor(size.height);
-  if (Number.isFinite(position.x) && Number.isFinite(position.y) && width > 0 && height > 0) {
-    return { x: Math.ceil(position.x), y: Math.ceil(position.y), width, height };
-  }
-  return monitorRect(monitor);
-}
-
-/** Exact dashboard rectangle for `spec` inside the monitor's work area; matches Rust `region_rect`. */
+/** Exact dashboard rectangle for `spec` across the full monitor (including taskbar); matches Rust `region_rect`. */
 export function splitRect(
-  monitor: Pick<MonitorGeometry, 'workArea' | 'position' | 'size'>,
+  monitor: Pick<MonitorGeometry, 'position' | 'size'>,
   spec: SplitSpec,
 ): Geometry {
-  const area = splitWorkArea(monitor);
+  const area = monitorRect(monitor);
   const pct = Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, Math.round(spec.size)));
   switch (spec.side) {
     case 'left':

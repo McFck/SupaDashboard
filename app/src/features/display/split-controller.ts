@@ -7,7 +7,7 @@ import type { PageController } from '../layout/page-controller';
 import type { Page } from '../settings/schema';
 import { settings } from '../settings/state.svelte';
 import { currentRuntime, type RuntimeSession } from '../../app/runtime/session.svelte';
-import { runAppCommand } from '../../platform/apps';
+import { releaseSplitTopmost, runAppCommand } from '../../platform/apps';
 import { activeDisplaySplit, applyDisplaySplit } from './display';
 import {
   nextSplitState,
@@ -25,6 +25,7 @@ export type SplitHost = {
   applyDisplay(spec: SplitSpec | null): Promise<ActiveSplit | null | undefined>;
   readDisplaySplit(): ActiveSplit | null | undefined;
   runApp(request: AppRequest): Promise<void>;
+  releaseSplitTopmost(): Promise<void>;
 };
 
 type SplitCompanion = {
@@ -155,6 +156,7 @@ export class SplitController {
       this.companion = companion;
     } catch (error) {
       if (!wasSplit) {
+        await this.host.releaseSplitTopmost().catch(() => undefined);
         await this.host.applyDisplay(null).catch(() => undefined);
         this.spec = null;
         this.monitor = null;
@@ -173,6 +175,7 @@ export class SplitController {
 
   private async exit(ancestry?: EventAncestry) {
     const restorePage = this.validPage(this.returnPage);
+    await this.host.releaseSplitTopmost().catch(() => undefined);
     await this.host.applyDisplay(null);
     this.spec = null;
     this.monitor = null;
@@ -213,6 +216,7 @@ export function splitForSession(runtime: RuntimeSession): SplitController {
       applyDisplay: applyDisplaySplit,
       readDisplaySplit: activeDisplaySplit,
       runApp: runAppCommand,
+      releaseSplitTopmost,
     });
     controllers.set(runtime, controller);
   }

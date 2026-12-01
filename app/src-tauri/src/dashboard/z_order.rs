@@ -49,9 +49,10 @@ pub fn check(hwnd: HWND) {
     {
         log::warn!("{error}");
     }
+    crate::apps::placement::check_split_topmost();
 }
 
-fn taskbar_above(hwnd: HWND) -> bool {
+pub(crate) fn taskbar_above(hwnd: HWND) -> bool {
     let mut bounds = RECT::default();
     if unsafe { GetWindowRect(hwnd, &mut bounds) }.is_err() {
         return false;

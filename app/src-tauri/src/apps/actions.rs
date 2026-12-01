@@ -1,7 +1,7 @@
 //! What app commands do to windows: launch, focus, move to a display, minimize, close.
 use super::identity::{Matcher, init_com};
 use super::model::{Command, Hide, Op, Plan, Position, Win, is_app_window, plan_toggle};
-use super::placement::{matches_monitor, place};
+use super::placement::{matches_monitor, place, release_split_topmost_except};
 use super::selection::{select, toggle_facts};
 use super::windows::{Scan, hwnd};
 use std::mem::size_of;
@@ -175,6 +175,10 @@ fn reveal(win: &Win, placement: Placement<'_>, label: &str) -> Result<(), String
 }
 
 fn reveal_selected(wins: &[Win], placement: Placement<'_>, label: &str) -> Result<(), String> {
+    if placement.split_size.is_some() {
+        let handles: Vec<_> = wins.iter().map(hwnd).collect();
+        release_split_topmost_except(&handles);
+    }
     // Restore each window through the same path, back to front, so the most recently active window ends up in front.
     for win in wins.iter().rev() {
         reveal(win, placement, label)?;
@@ -333,8 +337,8 @@ pub fn execute(command: &Command, matcher: &Matcher) -> Result<(), String> {
         }
     };
     match command.op {
-        // Open only starts the app; a running app's windows are left as they are (Focus and Toggle reveal them).
-        Op::Open if running => Ok(()),
+        // Without a target placement, Open only starts the app and leaves running windows as they are.
+        Op::Open if running && !placement.active() => Ok(()),
         Op::Open => {
             guard_focus()?;
             if placement.active() {
