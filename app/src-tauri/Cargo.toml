@@ -1,6 +1,6 @@
 [package]
 name = "supadashboard"
-version = "0.2.6"
+version = "0.2.7"
 description = "Customizable second-screen dashboard"
 license = "GPL-3.0-or-later"
 edition = "2024"
