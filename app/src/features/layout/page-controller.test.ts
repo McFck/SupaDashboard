@@ -34,6 +34,21 @@ const envWith = (vars: Record<string, boolean | string | number>) => ({
 });
 
 describe('page navigation controller', () => {
+  it('keeps private island tabs out of navigation even when all regular pages are hidden', () => {
+    const { controller, deck } = createController([
+      makePage('tab', { island: true, hidden: true }),
+      makePage('one', { hidden: true }),
+      makePage('two', { hidden: true }),
+    ]);
+    expect(controller.activePage).toBe('one');
+    expect(controller.change('tab')).toBe(false);
+    expect(controller.changeInDirection('next')).toBe(true);
+    expect(controller.activePage).toBe('two');
+    deck.pages = deck.pages.filter((page) => page.id !== 'two');
+    controller.reconcile();
+    expect(controller.activePage).toBe('one');
+  });
+
   it('skips hidden sub-pages during directional navigation and unwinds nested back history', () => {
     const { controller } = createController([
       makePage('main'),

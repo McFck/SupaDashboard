@@ -1,13 +1,14 @@
 <script lang="ts">
-  // Renders a tabbed mini-page island with persistent mounted tab panels (no remount or state reset on switch).
+  // Visited tabs keep their widget instances across switches.
   import { onDestroy, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { runtimeCommands } from '../../../app/runtime/commands';
   import { runtimeView } from '../../../app/runtime/state';
   import { settings } from '../../settings/state.svelte';
   import DeckGrid from '../../layout/ui/DeckGrid.svelte';
   import { getIslandAncestry, setIslandAncestry } from '../context';
+  import { cropPageLayout, previewScaleFor } from '../layout';
   import {
-    cropPageLayout,
     resolveActiveTab,
     tabDisplayLabel,
     tabTargetPage,
@@ -17,7 +18,6 @@
   } from '../model';
   import IslandHeader from './IslandHeader.svelte';
   import { IslandMotion } from './island-motion.svelte';
-  import { previewScaleFor } from './island-strip.svelte';
 
   let {
     islandId,
@@ -29,8 +29,6 @@
     pageRenderVisible = false,
     editorPreview = false,
     pinned = false,
-    visibleCols,
-    visibleRows,
     hostPageId,
   }: {
     islandId: string;
@@ -42,10 +40,6 @@
     pageRenderVisible?: boolean;
     editorPreview?: boolean;
     pinned?: boolean;
-    /** Optional visible column cap (left/right pinned islands); overflow scrolls along X. */
-    visibleCols?: number;
-    /** Optional visible row cap (top/bottom pinned islands); overflow scrolls along Y. */
-    visibleRows?: number;
     /** Page containing this island (for cycle prevention). */
     hostPageId?: string;
   } = $props();
@@ -62,6 +56,8 @@
   let localTabId = $state<string>();
   let bodyWidth = $state(0);
   let bodyHeight = $state(0);
+  const visited = new SvelteSet<string>();
+  const canRender = $derived(editorPreview || parentVisible || pageRenderVisible);
 
   const panelNodes = new Map<string, HTMLElement>();
 
@@ -112,12 +108,24 @@
   $effect.pre(() => {
     const id = activeId;
     const index = activeIndex;
+    const render = canRender;
+    const currentIds = new Set(tabs.map((tab) => tab.id));
     untrack(() => {
-      if (id && shownTab && shownTab.id !== id) {
+      for (const existing of [...visited]) {
+        if (!currentIds.has(existing)) {
+          visited.delete(existing);
+        }
+      }
+      if (!id || !render) {
+        shownTab = undefined;
+        return;
+      }
+      visited.add(id);
+      if (shownTab && shownTab.id !== id) {
         const direction: 1 | -1 = index < shownTab.index ? -1 : 1;
         motion.start(shownTab.id, id, direction);
       }
-      shownTab = id ? { id, index } : undefined;
+      shownTab = { id, index };
     });
   });
 
@@ -172,7 +180,9 @@
   <div
     bind:clientWidth={bodyWidth}
     bind:clientHeight={bodyHeight}
+    inert={editorPreview}
     class="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+    class:pointer-events-none={editorPreview}
   >
     {#if tabs.length === 0}
       <div class="grid h-full w-full place-items-center text-xs text-muted-foreground">No tabs</div>
@@ -181,43 +191,40 @@
         {@const isActive = activeId === tab.id}
         {@const isLeaving = motion.leavingId === tab.id}
         {@const isShown = isActive || isLeaving}
-        {@const page = tabTargetPage(tab, settings.deck.pages, hostAncestry)}
+        {@const mounted = visited.has(tab.id)}
+        {@const page = mounted ? tabTargetPage(tab, settings.deck.pages, hostAncestry) : undefined}
         {@const layout = page ? cropPageLayout(page) : undefined}
-        {@const fitCols = layout
-          ? visibleCols
-            ? Math.min(layout.cols, visibleCols)
-            : layout.cols
-          : 1}
-        {@const fitRows = layout
-          ? visibleRows
-            ? Math.min(layout.rows, visibleRows)
-            : layout.rows
-          : 1}
         {@const zoom =
           editorPreview && layout
-            ? previewScaleFor(bodyWidth, bodyHeight, fitCols, fitRows, layout.gap)
+            ? previewScaleFor(bodyWidth, bodyHeight, layout.cols, layout.rows, layout.gap)
             : 1}
-        {@const scrollX =
-          !editorPreview && Boolean(layout && visibleCols && layout.cols > visibleCols)}
-        {@const scrollY =
-          !editorPreview && Boolean(layout && visibleRows && layout.rows > visibleRows)}
         <div
           use:registerPanel={tab.id}
           data-island-panel={tab.id}
           data-island-layer={isActive ? 'incoming' : isLeaving ? 'outgoing' : 'hidden'}
           aria-hidden={!isActive}
           inert={!isActive}
-          class="island-panel absolute inset-0 {scrollX
-            ? 'island-scroll-x overflow-x-auto overflow-y-hidden'
-            : scrollY
-              ? 'island-scroll-y overflow-x-hidden overflow-y-auto'
-              : 'grid place-items-center overflow-hidden'}"
-          class:island-panel-hidden={!isShown}
+          class="island-panel absolute inset-0 grid place-items-center overflow-hidden"
+          class:island-panel-hidden={!isShown || !canRender}
           class:pointer-events-none={!isActive}
           class:island-panel-animating={isShown && motion.leavingId !== null}
         >
           {#if page && layout}
             {#if bodyWidth > 0 && bodyHeight > 0}
+              {#snippet panelGrid(width: number, height: number, scaled: boolean)}
+                <DeckGrid
+                  {page}
+                  {layout}
+                  availableWidth={width}
+                  availableHeight={height}
+                  fill={true}
+                  visible={!scaled && isActive && parentVisible}
+                  pageRenderVisible={!scaled && isShown && pageRenderVisible && parentVisible}
+                  editorPreview={scaled || editorPreview}
+                  editing={false}
+                  onitemschange={() => false}
+                />
+              {/snippet}
               {#if zoom > 1}
                 <div
                   data-island-preview-frame
@@ -231,40 +238,14 @@
                     style:height="{bodyHeight * zoom}px"
                     style:transform="scale({1 / zoom})"
                   >
-                    <DeckGrid
-                      {page}
-                      {layout}
-                      availableWidth={bodyWidth * zoom}
-                      availableHeight={bodyHeight * zoom}
-                      fill={true}
-                      {visibleCols}
-                      {visibleRows}
-                      visible={false}
-                      pageRenderVisible={false}
-                      editorPreview={true}
-                      editing={false}
-                      onitemschange={() => false}
-                    />
+                    {@render panelGrid(bodyWidth * zoom, bodyHeight * zoom, true)}
                   </div>
                 </div>
               {:else}
-                <DeckGrid
-                  {page}
-                  {layout}
-                  availableWidth={bodyWidth}
-                  availableHeight={bodyHeight}
-                  fill={true}
-                  {visibleCols}
-                  {visibleRows}
-                  visible={isActive && parentVisible}
-                  pageRenderVisible={isShown && pageRenderVisible && parentVisible}
-                  {editorPreview}
-                  editing={false}
-                  onitemschange={() => false}
-                />
+                {@render panelGrid(bodyWidth, bodyHeight, false)}
               {/if}
             {/if}
-          {:else}
+          {:else if mounted}
             <div class="grid place-items-center text-xs text-muted-foreground">Unavailable</div>
           {/if}
         </div>
@@ -286,26 +267,12 @@
     contain: layout style;
   }
 
-  .island-scroll-x {
-    touch-action: pan-x;
-    scrollbar-width: none;
-  }
-
-  .island-scroll-y {
-    touch-action: pan-y;
-    scrollbar-width: none;
-  }
-
-  .island-scroll-x::-webkit-scrollbar,
-  .island-scroll-y::-webkit-scrollbar {
-    display: none;
-  }
-
   .island-panel-animating {
     will-change: transform, opacity;
   }
 
   .island-panel-hidden {
+    content-visibility: hidden;
     visibility: hidden;
     opacity: 0;
     pointer-events: none;

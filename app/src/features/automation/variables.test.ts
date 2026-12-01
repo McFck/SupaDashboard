@@ -252,8 +252,10 @@ describe('typed variables', () => {
       }),
     ).toThrow('formula is invalid');
 
-    // Clearing formula restores manual writes.
-    store.setFormula('badge', undefined);
+    // Rejects direct writes while computed by rules, and restores manual writes when cleared.
+    expect(() => store.set('badge', 'Manual')).toThrow('computed by rules');
+    store.setFormula('badge', undefined, 'user', 'Static');
+    expect(store.getValue('badge')).toBe('Static');
     store.set('badge', 'Manual');
     expect(store.getValue('badge')).toBe('Manual');
   });

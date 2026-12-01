@@ -79,11 +79,17 @@ export async function handleRuntimeRequest(runtime: RuntimeSession, request: Run
     case 'setVariableFormula':
       if (
         typeof payload.id !== 'string' ||
-        (payload.formula !== undefined && payload.formula !== null && !isRecord(payload.formula))
+        (payload.formula !== undefined && payload.formula !== null && !isRecord(payload.formula)) ||
+        (payload.value !== undefined && !isVariableValue(payload.value))
       ) {
         throw new Error('Invalid variable request');
       }
-      runtime.variables.setFormula(payload.id, payload.formula ?? undefined);
+      runtime.variables.setFormula(
+        payload.id,
+        payload.formula ?? undefined,
+        'user',
+        payload.formula == null ? payload.value : undefined,
+      );
       return snapshot();
 
     case 'deleteVariable':
@@ -99,7 +105,7 @@ export async function handleRuntimeRequest(runtime: RuntimeSession, request: Run
 }
 
 function changePage(runtime: RuntimeSession, change: PageChangePayload) {
-  if (!settings.deck.pages.some((page) => page.id === change.page)) {
+  if (!settings.deck.pages.some((page) => !page.island && page.id === change.page)) {
     throw new Error('Page is unavailable');
   }
   runtime.changePage(change.page, change.reason);

@@ -41,7 +41,7 @@ export class DragGaps {
     this.mutationObserver = new MutationObserver((mutations) => {
       // Style written inside a tile (a scroller's transform, a progress bar) never moves the tile's own box, and
       // re-measuring on it cost a forced layout of the whole page on every animation frame.
-      if (mutations.every(insideTileStyle)) {
+      if (this.busy() || mutations.every(insideTileStyle)) {
         return;
       }
       this.observeNodes();
@@ -59,7 +59,7 @@ export class DragGaps {
 
   /** Measures on the next animation frame; repeated calls in one frame measure once. */
   schedule() {
-    if (this.frame || this.destroyed) {
+    if (this.frame || this.destroyed || this.busy()) {
       return;
     }
     this.frame = requestAnimationFrame(() => {
@@ -70,7 +70,7 @@ export class DragGaps {
 
   /** Watches the visible page's interactive elements, which can resize without a DOM mutation. */
   observeNodes() {
-    if (this.destroyed) {
+    if (this.destroyed || this.busy()) {
       return;
     }
     const appletRoot = this.visibleAppletRoot();

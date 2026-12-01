@@ -3,11 +3,84 @@ import { prefersReducedMotion } from 'svelte/motion';
 import { springTranslate, springDuration } from '$lib/spring';
 
 const SETTLED_DISTANCE = 0.5;
+export const DECK_PINNED_LAYER = '__deck-pinned__';
 
 type Frame = { id: string; offset: number };
 
 export function pageOffset(offset: number) {
   return `translate3d(${Number.isFinite(offset) ? offset : 0}px,0,0)`;
+}
+
+type OverlayPose = { offset: number; frameId?: string };
+
+function deckPinnedPose(
+  frames: readonly Frame[],
+  width: number,
+  isApplet: (id: string) => boolean,
+): OverlayPose | null {
+  const span = Number.isFinite(width) && width > 0 ? width : 1;
+  const visible = frames.filter((frame) => Math.abs(frame.offset) < span);
+  const visibleDecks = visible.filter((frame) => !isApplet(frame.id));
+  if (!visibleDecks.length) {
+    return null;
+  }
+  if (visible.every((frame) => !isApplet(frame.id))) {
+    return { offset: 0 };
+  }
+  let closest = visibleDecks[0];
+  for (const frame of visibleDecks) {
+    if (Math.abs(frame.offset) < Math.abs(closest.offset)) {
+      closest = frame;
+    }
+  }
+  return { offset: closest.offset, frameId: closest.id };
+}
+
+/**
+ * Offset for deck-only pinned islands: stays stationary at `0` while moving between deck pages,
+ * locks pixel-for-pixel to the visible deck page during deck/applet transitions, and hides when no deck is in view.
+ */
+export function deckPinnedOffset(
+  frames: readonly Frame[],
+  width: number,
+  isApplet: (id: string) => boolean,
+): number | null {
+  return deckPinnedPose(frames, width, isApplet)?.offset ?? null;
+}
+
+/** Appends a synchronized spring entry for the deck-only pinned island overlay when visible. */
+export function withDeckPinnedSpring<T extends Frame>(
+  frames: readonly T[],
+  width: number,
+  isApplet: (id: string) => boolean,
+  destFor: (frame: T) => number,
+): { frames: Frame[]; destination: (frame: Frame) => number } {
+  const destinations = new Map(frames.map((frame) => [frame.id, destFor(frame)]));
+  const from = deckPinnedPose(frames, width, isApplet);
+  if (!from) {
+    return { frames: [...frames], destination: (frame) => destinations.get(frame.id) ?? 0 };
+  }
+  const toFrames = frames.map((frame) => ({
+    id: frame.id,
+    offset: destinations.get(frame.id) ?? 0,
+  }));
+  const targetPose = deckPinnedPose(toFrames, width, isApplet);
+  let to: number;
+  if (targetPose && targetPose.offset === 0) {
+    to = 0;
+  } else if (from.frameId) {
+    // Follow the exact same deck frame back off-screen; never tie-break to a deck on the opposite side.
+    to = destinations.get(from.frameId) ?? targetPose?.offset ?? from.offset;
+  } else {
+    const span = Number.isFinite(width) && width > 0 ? width : 1;
+    const sourceDeck = frames.find((frame) => !isApplet(frame.id) && Math.abs(frame.offset) < span);
+    to = sourceDeck ? (destinations.get(sourceDeck.id) ?? 0) : (targetPose?.offset ?? 0);
+  }
+  destinations.set(DECK_PINNED_LAYER, to);
+  return {
+    frames: [...frames, { id: DECK_PINNED_LAYER, offset: from.offset }],
+    destination: (frame) => destinations.get(frame.id) ?? 0,
+  };
 }
 
 export class PageMotion {

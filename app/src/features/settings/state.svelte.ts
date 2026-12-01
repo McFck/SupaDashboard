@@ -4,7 +4,8 @@ import { DEFAULT_PAGE, DEFAULTS } from './defaults';
 /** Serialize the live settings with a stable launch placeholder, never the runtime page selection. */
 export function serializeSettings(source: Settings = $state.snapshot(settings)) {
   const snapshot = structuredClone(source);
-  snapshot.deck.activePage = snapshot.deck.pages[0]?.id ?? DEFAULT_PAGE.id;
+  snapshot.deck.activePage =
+    snapshot.deck.pages.find((page) => !page.island)?.id ?? DEFAULT_PAGE.id;
   return JSON.stringify(snapshot);
 }
 

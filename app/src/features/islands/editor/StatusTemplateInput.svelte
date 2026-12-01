@@ -21,18 +21,23 @@
     onchange: (next: string) => void;
   } = $props();
 
+  type TokenRange = { start: number; end: number; query: string };
+  type MenuState =
+    | { kind: 'closed' }
+    | { kind: 'autocomplete'; token: TokenRange; activeIndex: number }
+    | { kind: 'manual'; activeIndex: number }
+    | { kind: 'creating'; token: TokenRange | null; name: string; pending: boolean };
+
   let inputEl = $state<HTMLInputElement | null>(null);
   let newNameEl = $state<HTMLInputElement | null>(null);
   let rootEl = $state<HTMLElement | null>(null);
-  let open = $state(false);
-  let manualOpen = $state(false);
-  let activeIndex = $state(0);
-  let creating = $state(false);
-  let newName = $state('');
-  let pendingCreate = $state(false);
-  let editingVariableId = $state('');
-  let rulesOpen = $state(false);
-  let tokenRange = $state<{ start: number; end: number; query: string } | null>(null);
+  let menu = $state<MenuState>({ kind: 'closed' });
+  let editingVariableId = $state<string | null>(null);
+
+  const open = $derived(menu.kind !== 'closed');
+  const activeIndex = $derived(
+    menu.kind === 'autocomplete' || menu.kind === 'manual' ? menu.activeIndex : 0,
+  );
   const editingRecord = $derived(
     editingVariableId ? $runtimeView.variables.records[editingVariableId] : undefined,
   );
@@ -53,7 +58,13 @@
   );
 
   const matches = $derived.by(() => {
-    const q = (tokenRange?.query ?? '').trim().toLowerCase();
+    const query =
+      menu.kind === 'autocomplete'
+        ? menu.token.query
+        : menu.kind === 'creating'
+          ? (menu.token?.query ?? '')
+          : '';
+    const q = query.trim().toLowerCase();
     if (!q) {
       return allVariables;
     }
@@ -62,7 +73,7 @@
     );
   });
 
-  function detectToken(text: string, caret: number) {
+  function detectToken(text: string, caret: number): TokenRange | null {
     const before = text.slice(0, caret);
     const openAt = before.lastIndexOf('{{');
     if (openAt < 0) {
@@ -80,13 +91,10 @@
     const text = el?.value ?? value;
     const caret = el?.selectionStart ?? text.length;
     const found = detectToken(text, caret);
-    tokenRange = found;
     if (found) {
-      open = true;
-      manualOpen = false;
-      activeIndex = 0;
-    } else if (!manualOpen) {
-      open = false;
+      menu = { kind: 'autocomplete', token: found, activeIndex: 0 };
+    } else if (menu.kind === 'autocomplete') {
+      menu = { kind: 'closed' };
     }
   }
 
@@ -99,13 +107,14 @@
   function insertToken(token: string) {
     const el = inputEl;
     const inserted = `{{${token}}}`;
+    const range = menu.kind === 'autocomplete' || menu.kind === 'creating' ? menu.token : null;
     let next: string;
     let nextCaret: number;
-    if (tokenRange) {
-      const suffix = value.slice(tokenRange.end);
+    if (range) {
+      const suffix = value.slice(range.end);
       const trimClose = suffix.startsWith('}}') ? 2 : 0;
-      next = `${value.slice(0, tokenRange.start)}${inserted}${suffix.slice(trimClose)}`;
-      nextCaret = tokenRange.start + inserted.length;
+      next = `${value.slice(0, range.start)}${inserted}${suffix.slice(trimClose)}`;
+      nextCaret = range.start + inserted.length;
     } else {
       const start = el?.selectionStart ?? value.length;
       const end = el?.selectionEnd ?? value.length;
@@ -113,10 +122,7 @@
       nextCaret = start + inserted.length;
     }
     onchange(next);
-    open = false;
-    manualOpen = false;
-    creating = false;
-    tokenRange = null;
+    menu = { kind: 'closed' };
     void tick().then(() => {
       inputEl?.focus();
       inputEl?.setSelectionRange(nextCaret, nextCaret);
@@ -124,91 +130,101 @@
   }
 
   function toggleMenu() {
-    if (open) {
-      open = false;
-      manualOpen = false;
-      creating = false;
-      return;
-    }
-    manualOpen = true;
-    open = true;
-    activeIndex = 0;
+    menu = menu.kind === 'closed' ? { kind: 'manual', activeIndex: 0 } : { kind: 'closed' };
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (!open || creating) {
+    if (menu.kind !== 'autocomplete' && menu.kind !== 'manual') {
       return;
     }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (matches.length) {
-        activeIndex = (activeIndex + 1) % matches.length;
+        menu = { ...menu, activeIndex: (menu.activeIndex + 1) % matches.length };
       }
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       if (matches.length) {
-        activeIndex = (activeIndex - 1 + matches.length) % matches.length;
+        menu = { ...menu, activeIndex: (menu.activeIndex - 1 + matches.length) % matches.length };
       }
-    } else if (event.key === 'Enter' && matches[activeIndex]) {
+    } else if (event.key === 'Enter' && matches[menu.activeIndex]) {
       event.preventDefault();
-      insertToken(matches[activeIndex].token);
+      insertToken(matches[menu.activeIndex].token);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      open = false;
-      manualOpen = false;
+      menu = { kind: 'closed' };
     }
   }
 
+  const duplicateNewName = $derived.by(() => {
+    if (menu.kind !== 'creating') {
+      return false;
+    }
+    const candidate = menu.name.trim().toLocaleLowerCase();
+    if (!candidate) {
+      return false;
+    }
+    return Object.values($runtimeView.variables.records).some((record) =>
+      [record.definition.name, ...(record.definition.aliases ?? [])].some(
+        (alias) => alias.trim().toLocaleLowerCase() === candidate,
+      ),
+    );
+  });
+
   async function createCustomVariable() {
-    const name = newName.trim();
-    if (!name || pendingCreate) {
+    if (menu.kind !== 'creating') {
       return;
     }
-    pendingCreate = true;
+    const name = menu.name.trim();
+    if (!name || menu.pending || duplicateNewName) {
+      return;
+    }
+    menu = { ...menu, pending: true };
     try {
       await runtimeCommands.requestRuntime({
         type: 'createVariable',
         payload: { name, type: 'string', initialValue: '' },
       });
-      const created = Object.values($runtimeView.variables.records).find(
-        (entry) =>
-          entry.definition.owner === 'user' &&
-          entry.definition.name.trim().toLowerCase() === name.toLowerCase(),
-      );
-      newName = '';
-      creating = false;
       insertToken(name);
-      if (created) {
-        editingVariableId = created.definition.id;
-        rulesOpen = true;
-      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not create variable');
-    } finally {
-      pendingCreate = false;
+      if (menu.kind === 'creating') {
+        menu = { ...menu, pending: false };
+      }
     }
   }
 
   function editVariableRules(id: string) {
-    open = false;
-    manualOpen = false;
-    creating = false;
+    menu = { kind: 'closed' };
     editingVariableId = id;
-    rulesOpen = true;
   }
 
   function startCreate() {
-    creating = true;
-    newName = tokenRange?.query.trim() ?? '';
+    const token = menu.kind === 'autocomplete' ? menu.token : null;
+    menu = {
+      kind: 'creating',
+      token,
+      name: token?.query.trim() ?? '',
+      pending: false,
+    };
     void tick().then(() => newNameEl?.focus());
   }
 
+  function cancelCreate() {
+    if (menu.kind !== 'creating') {
+      return;
+    }
+    menu = menu.token
+      ? { kind: 'autocomplete', token: menu.token, activeIndex: 0 }
+      : { kind: 'manual', activeIndex: 0 };
+  }
+
   function handlePopoverOpenChange(next: boolean) {
-    open = next;
     if (!next) {
-      manualOpen = false;
-      creating = false;
+      menu = { kind: 'closed' };
+    } else if (menu.kind === 'closed') {
+      menu = { kind: 'manual', activeIndex: 0 };
     }
   }
 </script>
@@ -314,33 +330,44 @@
         </div>
 
         <div class="border-t p-1.5">
-          {#if creating}
-            <div class="flex items-center gap-1.5">
-              <Input
-                bind:ref={newNameEl}
-                aria-label="New variable name"
-                class="h-7 min-w-0 flex-1 text-xs"
-                placeholder="Variable name"
-                bind:value={newName}
-                onkeydown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    void createCustomVariable();
-                  } else if (event.key === 'Escape') {
-                    event.stopPropagation();
-                    creating = false;
-                  }
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                class="h-7 px-2.5 text-xs"
-                disabled={!newName.trim() || pendingCreate}
-                onclick={() => void createCustomVariable()}
-              >
-                Create
-              </Button>
+          {#if menu.kind === 'creating'}
+            <div class="grid gap-1">
+              <div class="flex items-center gap-1.5">
+                <Input
+                  bind:ref={newNameEl}
+                  aria-label="New variable name"
+                  aria-invalid={duplicateNewName}
+                  class="h-7 min-w-0 flex-1 text-xs"
+                  placeholder="Variable name"
+                  value={menu.name}
+                  oninput={(event) => {
+                    if (menu.kind === 'creating') {
+                      menu = { ...menu, name: event.currentTarget.value };
+                    }
+                  }}
+                  onkeydown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void createCustomVariable();
+                    } else if (event.key === 'Escape') {
+                      event.stopPropagation();
+                      cancelCreate();
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  class="h-7 px-2.5 text-xs"
+                  disabled={!menu.name.trim() || duplicateNewName || menu.pending}
+                  onclick={() => void createCustomVariable()}
+                >
+                  Create
+                </Button>
+              </div>
+              {#if duplicateNewName}
+                <span class="px-1 text-[11px] text-destructive">Name already exists</span>
+              {/if}
             </div>
           {:else}
             <button
@@ -358,7 +385,14 @@
   </Popover.Root>
 
   <VariableRulesDialog
-    bind:open={rulesOpen}
+    bind:open={
+      () => editingVariableId !== null,
+      (next) => {
+        if (!next) {
+          editingVariableId = null;
+        }
+      }
+    }
     record={editingRecord}
   />
 </div>

@@ -70,8 +70,6 @@ export function resolveGridBox(
   fill: boolean,
   availableWidth?: number,
   availableHeight?: number,
-  visibleCols?: number,
-  visibleRows?: number,
 ): FilledDeck & { pitchX: number; pitchY: number } {
   const { rows, cols } = deck;
   if (
@@ -87,19 +85,17 @@ export function resolveGridBox(
     Number.isFinite(availableHeight) &&
     availableHeight > 0
   ) {
-    const fitCols = visibleCols && visibleCols > 0 ? Math.min(cols, visibleCols) : cols;
-    const fitRows = visibleRows && visibleRows > 0 ? Math.min(rows, visibleRows) : rows;
     const rawGap = Number.isFinite(deck.gap) ? Math.max(0, deck.gap) : 8;
     const gap = Math.min(
       rawGap,
-      availableWidth / (2 * (fitCols + 1)),
-      availableHeight / (2 * (fitRows + 1)),
+      availableWidth / (2 * (cols + 1)),
+      availableHeight / (2 * (rows + 1)),
     );
-    const cellW = Math.max(1, (availableWidth - (fitCols + 1) * gap) / fitCols);
-    const cellH = Math.max(1, (availableHeight - (fitRows + 1) * gap) / fitRows);
+    const cellW = Math.max(1, (availableWidth - (cols + 1) * gap) / cols);
+    const cellH = Math.max(1, (availableHeight - (rows + 1) * gap) / rows);
     return {
-      width: cols * cellW + (cols + 1) * gap,
-      height: rows * cellH + (rows + 1) * gap,
+      width: availableWidth,
+      height: availableHeight,
       gap,
       cellW,
       cellH,

@@ -1,11 +1,15 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 
 export const mediaContentPages = writable<ReadonlySet<string>>(new Set());
 
 export function setMediaContentPages(pageIds: Iterable<string>) {
-  mediaContentPages.set(new Set(pageIds));
+  const next = new Set(pageIds);
+  const current = get(mediaContentPages);
+  if (next.size !== current.size || [...next].some((id) => !current.has(id))) {
+    mediaContentPages.set(next);
+  }
 }
 
 export type ContentVisibility = {

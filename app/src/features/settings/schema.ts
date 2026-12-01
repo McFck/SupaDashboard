@@ -25,6 +25,8 @@ export type Page = {
   applet?: string;
   /** Excluded from left/right swipe and page dots; entered via actions or auto-switch rules. */
   hidden?: boolean;
+  /** Dedicated mini-page hosted inside island tabs; hidden from top deck tabs and only opened via island tab links. */
+  island?: boolean;
   /** Condition rules that automatically switch the dashboard to this page. */
   autoSwitch?: PageAutoSwitch;
 };

@@ -146,8 +146,10 @@
   {#if open}
     <Combobox.Portal>
       <Combobox.Content
+        data-slot="combobox-content"
         customAnchor={anchor}
-        class="z-50 max-h-60 w-(--bits-combobox-anchor-width) overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+        align="start"
+        class="z-[60] max-h-60 w-max min-w-(--bits-combobox-anchor-width) max-w-[min(360px,calc(100vw-2rem))] overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/10"
       >
         <Combobox.Group>
           {#each filtered as option (option.value)}

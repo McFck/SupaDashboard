@@ -2,7 +2,10 @@
 import { clonePlain } from '../automation/plain-data';
 import type { PageAutoSwitch } from '../settings/schema';
 import { settings } from '../settings/state.svelte';
+import { cleanupOrphanMiniPages } from '../islands/commands';
+import { islandPagesOwnedBy } from '../islands/model';
 import { commit } from './history.svelte';
+import { storedPlacements } from './placements';
 import {
   addPage as buildAddPage,
   deletePage as buildDeletePage,
@@ -101,7 +104,9 @@ export function setPageAutoSwitch(pageId: string, autoSwitch: PageAutoSwitch | u
 }
 
 export function reorderPage(pageId: string, index: number) {
-  const result = buildReorderPage(settings.deck.pages, pageId, index);
+  const pages = settings.deck.pages;
+  const target = pages.filter((page) => !page.island)[index];
+  const result = target && buildReorderPage(pages, pageId, pages.indexOf(target));
   if (!result) {
     return;
   }
@@ -112,7 +117,10 @@ export function reorderPage(pageId: string, index: number) {
 /** Deletes a page and its unshared controls; returns the page that takes its place in the tab order. */
 export function deletePage(pageId: string) {
   const pages = settings.deck.pages;
-  const order = pages.map((entry) => entry.id);
+  const order = pages.filter((entry) => !entry.island).map((entry) => entry.id);
+  if (order.length <= 1 || !order.includes(pageId)) {
+    return undefined;
+  }
   const result = buildDeletePage(
     pages,
     pageId,
@@ -123,10 +131,20 @@ export function deletePage(pageId: string) {
   if (!result) {
     return undefined;
   }
+  const placements = storedPlacements(settings).filter((entry) => entry.pageId === pageId);
+  const controls = new Set(placements.map((entry) => entry.item.control));
+  const removed = islandPagesOwnedBy(
+    settings.controls.filter((control) => controls.has(control.id)),
+  );
   commit('Delete page');
   settings.deck.pages = result.pages;
   settings.controls = result.controls;
   settings.variants = result.variants;
   settings.appletLayouts = result.appletLayouts;
-  return pageAfterRemoval(result.pages, pageId, order) ?? result.pages[0].id;
+  cleanupOrphanMiniPages(removed);
+  return pageAfterRemoval(
+    settings.deck.pages.filter((page) => !page.island),
+    pageId,
+    order,
+  );
 }

@@ -41,7 +41,7 @@ export function migrate(input: unknown): Settings {
   }
   delete saved.slots; // the strip editor was removed; applets reuse the deck's controls
 
-  const { deck, appletLayouts, pageIds, itemIds } = normalizeLayout(saved);
+  const { deck, appletLayouts, pageIds, itemIds } = normalizeLayout(saved, controls);
   const pages = deck.pages;
   const appletSettings = normalizeAppletSettings(saved.appletSettings);
 

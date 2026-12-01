@@ -6,7 +6,11 @@
   import { history, redo, undo } from '../history.svelte';
 </script>
 
-<div class="flex shrink-0 items-center gap-1.5 pl-3">
+<div
+  role="group"
+  aria-label="Edit history"
+  class="flex shrink-0 items-center gap-0.5"
+>
   <Hint
     text="Undo"
     keys={['Ctrl', 'Z']}

@@ -57,11 +57,17 @@
   );
 
   function set(target: string, v: number) {
+    if (pressFeedbackDisabled) {
+      return;
+    }
     void setVolume(target, v).catch((error) =>
       toast.error(`${control.name}: ${error?.message ?? error}`),
     );
   }
   function mute(target: string) {
+    if (pressFeedbackDisabled) {
+      return;
+    }
     const c = findVolumeChannel($volumeChannels, target);
     if (!c) return;
     void setMuted(target, !c.muted).catch((error) =>

@@ -1,7 +1,7 @@
 <script lang="ts">
   // On-page tabbed island control tile.
   import type { ControlConfig } from '../../controls/model';
-  import { islandTabOptions } from '../model';
+  import { readIslandOptions } from '../model';
   import IslandSurface from './IslandSurface.svelte';
 
   let {
@@ -9,16 +9,16 @@
     pageId,
     pageVisible = true,
     pageRendered = false,
-    pressFeedbackDisabled = false,
+    editorPreview = false,
   }: {
     control: ControlConfig;
     pageId?: string;
     pageVisible?: boolean;
     pageRendered?: boolean;
-    pressFeedbackDisabled?: boolean;
+    editorPreview?: boolean;
   } = $props();
 
-  const options = $derived(islandTabOptions(control));
+  const options = $derived(readIslandOptions(control.options));
 </script>
 
 <IslandSurface
@@ -29,6 +29,6 @@
   tabs={options.tabs}
   parentVisible={pageVisible}
   pageRenderVisible={pageRendered}
-  editorPreview={pressFeedbackDisabled && !pageRendered}
+  {editorPreview}
   hostPageId={pageId}
 />

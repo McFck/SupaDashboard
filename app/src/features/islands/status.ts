@@ -1,13 +1,14 @@
 // Automatic and template-based (`{{binding}}`) status badges for island tabs.
-import type { VariableRecord, VariableSnapshot, VariableValue } from '../automation/variables';
+import {
+  findVariableRecord,
+  type VariableSnapshot,
+  type VariableValue,
+} from '../automation/variables';
 import type { ControlConfig } from '../controls/model';
 import type { Page } from '../settings/schema';
 import type { IslandTab } from './model';
 
-export type TabStatusBadge = {
-  /** Short text shown inside the tab's native badge (absent for a boolean-active dot). */
-  text?: string;
-};
+export type TabStatusBadge = { kind: 'dot' } | { kind: 'text'; text: string };
 
 const INACTIVE_STRINGS = new Set([
   '',
@@ -55,21 +56,10 @@ function truncateText(value: string): string {
   return value.length <= MAX_TEXT_LENGTH ? value : `${value.slice(0, MAX_TEXT_LENGTH - 1)}…`;
 }
 
-function findVariableRecord(variables: VariableSnapshot, key: string): VariableRecord | undefined {
-  const direct = variables.records[key];
-  if (direct) {
-    return direct;
-  }
-  const lowered = key.toLowerCase();
-  return Object.values(variables.records).find(
-    (record) => record.definition.name.toLowerCase() === lowered,
-  );
-}
-
-/** Renders a `{{variable}}` status template against runtime variables (matching by id or display name). */
+/** Renders a `{{variable}}` status template against runtime variables (matching by id, display name, or alias). */
 export function renderStatusTemplate(template: string, variables: VariableSnapshot): string {
   const rendered = template.replace(TEMPLATE_TOKEN, (_match, rawKey: string) => {
-    const record = findVariableRecord(variables, rawKey.trim());
+    const record = findVariableRecord(variables.records, rawKey.trim());
     if (!record || record.definition.available === false) {
       return '';
     }
@@ -86,19 +76,19 @@ export function renderStatusTemplate(template: string, variables: VariableSnapsh
 
 export function formatStatusValue(value: VariableValue, dotOnly: boolean): TabStatusBadge | null {
   if (typeof value === 'boolean') {
-    return value ? {} : null;
+    return value ? { kind: 'dot' } : null;
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || value <= 0) {
       return null;
     }
-    return dotOnly ? {} : { text: formatNumeric(value) };
+    return dotOnly ? { kind: 'dot' } : { kind: 'text', text: formatNumeric(value) };
   }
   const trimmed = value.trim();
   if (INACTIVE_STRINGS.has(trimmed.toLowerCase())) {
     return null;
   }
-  return dotOnly ? {} : { text: truncateText(trimmed) };
+  return dotOnly ? { kind: 'dot' } : { kind: 'text', text: truncateText(trimmed) };
 }
 
 export function resolveTabStatus(
@@ -116,13 +106,15 @@ export function resolveTabStatus(
     if (!rendered || INACTIVE_STRINGS.has(rendered.toLowerCase())) {
       return null;
     }
-    return tab.statusMode === 'dot' ? {} : { text: truncateText(rendered) };
+    return tab.statusMode === 'dot'
+      ? { kind: 'dot' }
+      : { kind: 'text', text: truncateText(rendered) };
   }
   const variableId = tab.statusVariable?.trim() || inferTabStatusVariable(page, controls);
   if (!variableId) {
     return null;
   }
-  const record = findVariableRecord(variables, variableId);
+  const record = findVariableRecord(variables.records, variableId);
   if (!record || record.definition.available === false) {
     return null;
   }

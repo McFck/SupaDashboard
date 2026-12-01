@@ -1,10 +1,12 @@
 import type { Predicate } from '../automation/scenario';
+import type { ControlConfig } from '../controls/model';
 import { conditionIssue } from '../automation/validate';
 import type { Item } from '../layout/grid';
 import type { AppletSettingsEntry, Page, PageAutoSwitch, Settings } from './schema';
 import { DEFAULT_PAGE } from './defaults';
 import { isRecord } from '../automation/plain-data';
-import { normalizePinnedIslands } from '../islands/model';
+import { boundedIslandGrid, islandPageLimits } from '../islands/layout';
+import { islandPagesOwnedBy, normalizePinnedIslands } from '../islands/model';
 import { object, positiveInteger } from './upgrade';
 
 function normalizeItems(raw: unknown, itemIds: Set<string>): Item[] {
@@ -115,7 +117,8 @@ function normalizePage(
     ...(typeof source.applet === 'string' && source.applet.length <= 128 && source.applet
       ? { applet: source.applet }
       : {}),
-    ...(source.hidden === true ? { hidden: true } : {}),
+    ...(source.hidden === true || source.island === true ? { hidden: true } : {}),
+    ...(source.island === true ? { island: true } : {}),
     ...(autoSwitch ? { autoSwitch } : {}),
   };
 }
@@ -171,7 +174,7 @@ export function normalizeAppletSettings(raw: unknown) {
   return entries;
 }
 
-export function normalizeLayout(saved: Record<string, unknown>) {
+export function normalizeLayout(saved: Record<string, unknown>, controls: ControlConfig[]) {
   const deck = object(saved.deck);
   if (deck.pages !== undefined && !Array.isArray(deck.pages)) {
     throw new Error('Deck pages must be an array');
@@ -201,7 +204,44 @@ export function normalizeLayout(saved: Record<string, unknown>) {
   }
   const appletLayouts = normalizeAppletLayouts(saved.appletLayouts, itemIds);
   const pinnedIslands = normalizePinnedIslands(deck.pinnedIslands);
-  const activePage = pages.find((page) => page.id === deck.activePage)?.id ?? pages[0].id;
+  const pinnedPages = new Set(
+    pinnedIslands.flatMap((island) => island.tabs.map((tab) => tab.pageId)),
+  );
+  // Promote legacy hidden mini-pages referenced by islands so they stay selectable in island tabs.
+  const referencedIslandPages = new Set([...pinnedPages, ...islandPagesOwnedBy(controls)]);
+  const hasNonIsland = pages.some((page) => !page.island);
+  for (const page of pages) {
+    if (
+      !page.island &&
+      page.hidden &&
+      !page.applet &&
+      referencedIslandPages.has(page.id) &&
+      (hasNonIsland || pages.length > 1)
+    ) {
+      page.island = true;
+    }
+  }
+  for (const page of pages) {
+    if (page.island && !page.applet && pinnedPages.has(page.id)) {
+      const limits = islandPageLimits(page.id, {
+        deck: { pages, pinnedIslands, activePage: '' },
+        controls,
+      });
+      const grid = boundedIslandGrid(page, limits);
+      // Preserve the saved grid through a round trip, including tabs wider or taller than their dock.
+      page.rows = Math.max(page.rows, grid.rows);
+      page.cols = Math.max(page.cols, grid.cols);
+    }
+  }
+  let first = pages.find((page) => !page.island);
+  if (!first) {
+    const id = uniqueId(DEFAULT_PAGE.id, itemIds, 'page');
+    first = { ...DEFAULT_PAGE, id, items: [] };
+    pages.unshift(first);
+    pageIds.add(id);
+  }
+  const activePage =
+    pages.find((page) => !page.island && page.id === deck.activePage)?.id ?? first.id;
   return {
     deck: { pages, activePage, ...(pinnedIslands.length ? { pinnedIslands } : {}) },
     appletLayouts,

@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { prefersReducedMotion as reducedMotion } from 'svelte/motion';
+  import { slide } from 'svelte/transition';
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
   import Plus from '@lucide/svelte/icons/plus';
   import Trash2 from '@lucide/svelte/icons/trash-2';
@@ -14,10 +17,17 @@
     addPinnedIsland,
     freePinnedEdges,
     removePinnedIsland,
+    resizePinnedIsland,
     updatePinnedIsland,
   } from '../commands';
-  import { type IslandEdge } from '../model';
-  import IslandTabsDialog from './IslandTabsDialog.svelte';
+  import {
+    ISLAND_TRANSITION_OPTIONS,
+    isIslandEdge,
+    isIslandHeader,
+    isIslandTransition,
+    type IslandEdge,
+    type IslandPageSource,
+  } from '../model';
 
   const EDGES: { value: IslandEdge; label: string }[] = [
     { value: 'right', label: 'Right' },
@@ -26,45 +36,55 @@
     { value: 'top', label: 'Top' },
   ];
 
-  const TRANSITION_OPTIONS = [
-    { value: 'slide', label: 'Slide' },
-    { value: 'fade', label: 'Fade' },
-    { value: 'scale', label: 'Scale' },
-    { value: 'none', label: 'None' },
-  ];
-
   let {
-    oneditpage,
+    onopenTabs,
+    focusedPinned = null,
+    oneditLayout,
+    onback,
   }: {
-    oneditpage?: (pageId: string) => void;
+    onopenTabs?: (source: IslandPageSource) => void;
+    focusedPinned?: { id: string; seq: number } | null;
+    oneditLayout: (source: IslandPageSource) => void;
+    onback: () => void;
   } = $props();
 
-  let dialogOpen = $state(false);
-  let editingIslandId = $state<string>();
+  let container = $state<HTMLElement>();
 
   const pinned = $derived(settings.deck.pinnedIslands ?? []);
   const availableEdges = $derived(freePinnedEdges(pinned));
-  const editingIsland = $derived(pinned.find((entry) => entry.id === editingIslandId));
+
+  $effect(() => {
+    const focus = focusedPinned;
+    if (!focus || !container) {
+      return;
+    }
+    const card = container.querySelector<HTMLElement>(
+      `[data-pinned-card="${CSS.escape(focus.id)}"]`,
+    );
+    if (card) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      card.focus({ preventScroll: true });
+    }
+  });
 
   function openTabs(islandId: string) {
-    editingIslandId = islandId;
-    dialogOpen = true;
+    onopenTabs?.({ kind: 'pinned', id: islandId });
   }
 
   function setEdge(id: string, value: string) {
-    if (value === 'right' || value === 'left' || value === 'bottom' || value === 'top') {
+    if (isIslandEdge(value)) {
       updatePinnedIsland(id, (current) => ({ ...current, edge: value }), 'Pinned island edge');
     }
   }
 
   function setHeader(id: string, value: string) {
-    if (value === 'auto' || value === 'top' || value === 'bottom') {
+    if (isIslandHeader(value)) {
       updatePinnedIsland(id, (current) => ({ ...current, header: value }), 'Pinned island header');
     }
   }
 
   function setTransition(id: string, value: string) {
-    if (value === 'slide' || value === 'fade' || value === 'scale' || value === 'none') {
+    if (isIslandTransition(value)) {
       updatePinnedIsland(
         id,
         (current) => ({ ...current, transition: value === 'slide' ? undefined : value }),
@@ -74,29 +94,53 @@
   }
 </script>
 
-<div class="grid gap-3">
-  {#each pinned as island (island.id)}
-    <div class="grid gap-1 rounded-xl border border-border/60 bg-card/50 p-3">
-      <div class="flex min-w-0 items-center gap-2 pb-1">
-        <Switch
-          aria-label="Enabled"
-          checked={island.enabled}
-          onCheckedChange={(enabled) =>
-            updatePinnedIsland(
-              island.id,
-              (current) => ({ ...current, enabled }),
-              'Pinned island enabled',
-            )}
-        />
+<header class="flex h-12 shrink-0 items-center gap-2 px-4">
+  <Button
+    variant="ghost"
+    size="icon-sm"
+    aria-label="Back to page settings"
+    onclick={onback}
+  >
+    <ArrowLeft />
+  </Button>
+  <p class="font-semibold">Pinned islands</p>
+</header>
+<div
+  bind:this={container}
+  class="grid min-h-0 min-w-0 flex-1 content-start gap-3 overflow-x-hidden overflow-y-auto p-4 [scrollbar-gutter:stable]"
+>
+  {#each pinned as island, index (island.id)}
+    {@const focused = focusedPinned?.id === island.id}
+    <div
+      transition:slide={{ duration: reducedMotion.current ? 0 : 200 }}
+      data-pinned-card={island.id}
+      tabindex="-1"
+      class="grid gap-1 rounded-xl border bg-card/50 p-3 outline-none transition-[border-color,opacity] duration-200 {focused
+        ? 'border-ring/70 ring-1 ring-ring/40'
+        : 'border-border/60'} {!island.enabled ? 'opacity-65' : ''}"
+    >
+      <div class="flex min-w-0 items-center justify-between gap-2 pb-1">
         <span class="min-w-0 flex-1 truncate text-sm font-semibold">
-          {EDGES.find((edge) => edge.value === island.edge)?.label}
+          {island.title?.trim() || `Pin ${index + 1}`}
         </span>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Remove pinned island"
-          onclick={() => removePinnedIsland(island.id)}><Trash2 /></Button
-        >
+        <div class="flex shrink-0 items-center gap-2">
+          <Switch
+            aria-label="Enabled"
+            checked={island.enabled}
+            onCheckedChange={(enabled) =>
+              updatePinnedIsland(
+                island.id,
+                (current) => ({ ...current, enabled }),
+                'Pinned island enabled',
+              )}
+          />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="Remove pinned island"
+            onclick={() => removePinnedIsland(island.id)}><Trash2 /></Button
+          >
+        </div>
       </div>
       <Row label="Edge">
         <Choice
@@ -119,11 +163,7 @@
           onValueChange={(value) => {
             const parsed = Number(value);
             if (parsed >= 1 && parsed <= 3) {
-              updatePinnedIsland(
-                island.id,
-                (current) => ({ ...current, size: parsed }),
-                'Pinned island size',
-              );
+              resizePinnedIsland(island.id, parsed);
             }
           }}
         >
@@ -169,7 +209,7 @@
           class="w-44"
           aria-label="Pinned island transition"
           value={island.transition ?? 'slide'}
-          options={TRANSITION_OPTIONS}
+          options={[...ISLAND_TRANSITION_OPTIONS]}
           onchange={(value) => setTransition(island.id, value)}
         />
       </Row>
@@ -199,7 +239,13 @@
             )}
         />
       </Row>
-      <div class="pt-1">
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <Button
+          variant="secondary"
+          onclick={() => oneditLayout({ kind: 'pinned', id: island.id })}
+        >
+          Edit layout
+        </Button>
         <Button
           variant="secondary"
           class="w-full justify-between"
@@ -221,22 +267,3 @@
     onclick={() => addPinnedIsland()}><Plus />Pin island</Button
   >
 </div>
-
-{#if editingIsland}
-  <IslandTabsDialog
-    bind:open={dialogOpen}
-    title={editingIsland.title ||
-      `Pinned (${EDGES.find((edge) => edge.value === editingIsland.edge)?.label})`}
-    tabs={editingIsland.tabs}
-    defaultGrid={editingIsland.edge === 'left' || editingIsland.edge === 'right'
-      ? { rows: 4, cols: 2 }
-      : { rows: 1, cols: 5 }}
-    onsave={(tabs) =>
-      updatePinnedIsland(
-        editingIsland.id,
-        (current) => ({ ...current, tabs }),
-        'Pinned island tabs',
-      )}
-    {oneditpage}
-  />
-{/if}

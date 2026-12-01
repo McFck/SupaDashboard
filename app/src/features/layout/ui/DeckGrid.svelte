@@ -4,7 +4,6 @@
   import Link2 from '@lucide/svelte/icons/link-2';
   import Puzzle from '@lucide/svelte/icons/puzzle';
   import type { ControlConfig, ControlFaceProps, TilePresentation } from '../../controls/model';
-  import { commit } from '../history.svelte';
   import {
     clampResizeRect,
     fits,
@@ -53,8 +52,6 @@
     availableWidth,
     availableHeight,
     fill = false,
-    visibleCols,
-    visibleRows,
     visible,
     pageRenderVisible = false,
     resolvePresentation,
@@ -64,7 +61,7 @@
     page: Page;
     layout?: GridLayout;
     target?: LayoutTarget;
-    onitemschange: (items: Item[]) => boolean;
+    onitemschange: (items: Item[], label: string) => boolean;
     faceMap?: Record<string, Component<ControlFaceProps>>;
     compact?: boolean;
     resolveSize?: (typeId: string) => Pick<EffectiveSize, 'min' | 'max'> | undefined;
@@ -74,8 +71,6 @@
     availableWidth?: number;
     availableHeight?: number;
     fill?: boolean;
-    visibleCols?: number;
-    visibleRows?: number;
     visible?: boolean;
     pageRenderVisible?: boolean;
     onselect?: (s: Selection, target?: LayoutTarget) => void;
@@ -107,9 +102,7 @@
   const metrics = $derived(
     availableWidth == null || availableHeight == null ? intrinsic : (lastFit ?? intrinsic),
   );
-  const box = $derived(
-    resolveGridBox(deck, metrics, fill, availableWidth, availableHeight, visibleCols, visibleRows),
-  );
+  const box = $derived(resolveGridBox(deck, metrics, fill, availableWidth, availableHeight));
   const pitch = $derived(metrics.cell + metrics.gap);
   const items = $derived(
     deck.items.flatMap((item) => {
@@ -168,8 +161,7 @@
   }
 
   function writeItems(next: Item[], label: string) {
-    commit(label);
-    return onitemschange(next);
+    return onitemschange(next, label);
   }
 
   function openContextMenu(event: MouseEvent, selection: ContextTarget) {
@@ -387,7 +379,8 @@
           data-effect-face
           data-dashboard-tile
           class="h-full w-full"
-          inert={editing}
+          class:pointer-events-none={editing || editorPreview}
+          inert={editing || editorPreview}
         >
           {#if def}
             <def.component
@@ -396,6 +389,7 @@
               pageId={page.id}
               {pageVisible}
               {pageRendered}
+              {editorPreview}
               w={renderItem.w}
               h={renderItem.h}
               pixelWidth={renderItem.w * box.pitchX - box.gap}
@@ -439,6 +433,7 @@
             role="button"
             tabindex="0"
             aria-label="Move or select {control.name}"
+            data-edit-island={control.type === 'island' ? control.id : undefined}
             class="absolute inset-0 cursor-grab touch-none rounded-[var(--tile-radius,22px)] hover:bg-white/[.04]"
             onpointerdown={(event) => drag.begin(event, item, 'move')}
             onpointermove={(event) => drag.track(event, item)}

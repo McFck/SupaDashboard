@@ -111,6 +111,9 @@
   let pending: number | null = null,
     writing = false;
   function write(v: number) {
+    if (pressFeedbackDisabled) {
+      return;
+    }
     if (volumeTarget != null) {
       void setVolume(volumeTarget, v).catch((error) =>
         toast.error(`${control.name}: ${error?.message ?? error}`),
@@ -133,6 +136,9 @@
     })();
   }
   function onTrigger(_trigger: Trigger, captured?: unknown, snapshot?: PullSnapshot) {
+    if (pressFeedbackDisabled) {
+      return;
+    }
     tile.run(captured, snapshot, content);
   }
 </script>

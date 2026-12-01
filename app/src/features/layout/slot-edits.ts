@@ -16,6 +16,14 @@ import {
 } from './applet-layouts';
 import { insertWidget, planInsertion, type InsertTarget, type WidgetCopy } from './widget-insert';
 import { clonePlain } from '../automation/plain-data';
+import {
+  applyIslandPageResize,
+  cleanupOrphanMiniPages,
+  islandResizeNotice,
+  planIslandPageResize,
+} from '../islands/commands';
+import { islandPagesOwnedBy, readIslandOptions } from '../islands/model';
+import { createIslandTab } from '../islands/tab-editor';
 
 export const NO_ROOM = 'No free space for this widget';
 
@@ -95,11 +103,42 @@ export function writeSlotItems(
   if (!canSetLayoutItems({ ...settings, controls }, target, items)) {
     return false;
   }
-  commit(label);
+  const previous = slotOf(target)?.items ?? [];
+  const previousById = new Map(previous.map((item) => [item.id, item]));
+  const changedControls = new Set(
+    items
+      .filter((item) => {
+        const before = previousById.get(item.id);
+        return (
+          !before || before.control !== item.control || before.w !== item.w || before.h !== item.h
+        );
+      })
+      .map((item) => item.control),
+  );
+  const islandPageIds =
+    target.appletId === 'deck'
+      ? islandPagesOwnedBy(controls.filter((control) => changedControls.has(control.id)))
+      : [];
+  const plan = islandPageIds.length
+    ? planIslandPageResize(islandPageIds, {
+        deck: {
+          ...settings.deck,
+          pages: settings.deck.pages.map((page) =>
+            page.id === target.pageId ? { ...page, items } : page,
+          ),
+        },
+        controls,
+      })
+    : [];
+  commit(
+    label,
+    islandResizeNotice(plan.reduce((count, resize) => count + resize.outside.length, 0)),
+  );
   if (addedControl) {
     settings.controls.push(addedControl);
   }
   if (setLayoutItems(settings, target, items)) {
+    applyIslandPageResize(plan);
     return true;
   }
   if (addedControl) {
@@ -118,7 +157,23 @@ export function placeControl(
   const takenIds = pageItems(settings.deck.pages, settings.appletLayouts).map((item) => item.id);
   const id = newId('i', takenIds);
   const items = [...(slotOf(target)?.items ?? []), { id, control: control.id, ...at }];
-  return writeSlotItems(target, items, label, control) ? id : undefined;
+  const options = control.type === 'island' ? readIslandOptions(control.options) : undefined;
+  const first =
+    options && !options.tabs.length ? createIslandTab([], { rows: at.h, cols: at.w }) : undefined;
+  if (
+    !writeSlotItems(
+      target,
+      items,
+      label,
+      first ? { ...control, options: { ...options, tabs: [first.tab] } } : control,
+    )
+  ) {
+    return undefined;
+  }
+  if (first) {
+    settings.deck.pages = [...settings.deck.pages, first.page];
+  }
+  return id;
 }
 
 /** Adds a linked placement of an existing control at `at`; returns the placement ID, or undefined if refused. */
@@ -218,11 +273,15 @@ export function pasteInSlot(
   if (!result) {
     return undefined;
   }
+  const replaced = plan?.old && source.controls.find((control) => control.id === plan.old?.control);
   commit(label);
   settings.deck.pages = result.settings.deck.pages;
   settings.appletLayouts = result.settings.appletLayouts;
   settings.controls = result.settings.controls;
   settings.variants = result.settings.variants;
+  if (replaced) {
+    cleanupOrphanMiniPages(islandPagesOwnedBy([replaced]));
+  }
   return result.itemId;
 }
 
@@ -272,7 +331,11 @@ export function finishGridResize(pageId: string, from: { rows: number; cols: num
   const to = { rows: page.rows, cols: page.cols };
   // Rewind to the start of the gesture so undo brings back the size and the widgets together.
   Object.assign(page, from);
-  commit(outside.length === 1 ? 'Delete widget' : `Delete ${outside.length} widgets`);
+  if (page.island) {
+    commit('Resize island tab', islandResizeNotice(outside.length));
+  } else {
+    commit(outside.length === 1 ? 'Delete widget' : `Delete ${outside.length} widgets`);
+  }
   Object.assign(page, to);
   for (const item of outside) {
     deletePlacement(pageId, item.id);
@@ -286,9 +349,11 @@ function deletePlacement(pageId: string, itemId: string) {
   }
   settings.deck.pages = result.pages;
   settings.appletLayouts = result.appletLayouts;
+  const removed = settings.controls.filter((entry) => entry.id === result.item.control);
   if (result.orphanControl) {
     settings.controls = settings.controls.filter((entry) => entry.id !== result.orphanControl);
     delete settings.variants[result.orphanControl];
   }
+  cleanupOrphanMiniPages(islandPagesOwnedBy(removed));
   return true;
 }

@@ -79,4 +79,42 @@ describe('settings v25 islands migration', () => {
       }),
     ).toThrow('Island tab must reference a page');
   });
+
+  it('keeps widgets in an older pinned tab even when they exceed the current dock size', () => {
+    const saved = structuredClone(DEFAULTS);
+    const item = { id: 'tab-widget', control: saved.controls[0].id, x: 2, y: 0, w: 1, h: 1 };
+    saved.deck.pages.push({
+      ...saved.deck.pages[0],
+      id: 'older-tab',
+      cols: 3,
+      hidden: true,
+      items: [item],
+    });
+    const loaded = migrate({
+      ...saved,
+      deck: {
+        ...saved.deck,
+        pinnedIslands: [{ edge: 'left', size: 2, tabs: [{ pageId: 'older-tab' }] }],
+      },
+    });
+    expect(loaded.deck.pages.find((page) => page.id === 'older-tab')).toMatchObject({
+      island: true,
+      cols: 3,
+      items: [item],
+    });
+  });
+
+  it('recovers a navigable page when the settings contain only private tabs', () => {
+    const saved = structuredClone(DEFAULTS);
+    const tab = { ...saved.deck.pages[0], island: true };
+    const loaded = migrate({ ...saved, deck: { pages: [tab], activePage: tab.id } });
+    expect(loaded.deck.pages.find((page) => page.id === tab.id)).toMatchObject({
+      island: true,
+      items: tab.items,
+    });
+    expect(loaded.deck.pages.find((page) => page.id === loaded.deck.activePage)).toMatchObject({
+      items: [],
+    });
+    expect(loaded.deck.activePage).not.toBe(tab.id);
+  });
 });

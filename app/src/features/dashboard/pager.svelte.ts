@@ -2,7 +2,7 @@
 // and a settle, and reconciliation when the page changes for any other reason (dots, actions, another window).
 import { tick } from 'svelte';
 import type { Page } from '../settings/schema';
-import { PageMotion } from './page-motion';
+import { PageMotion, withDeckPinnedSpring } from './page-motion';
 import {
   pageSwipeIntent,
   pageSwipe,
@@ -255,10 +255,16 @@ export class Pager {
 
     // Every frame ends one width per page from the target, so a parked page never crosses the view.
     const order = pages.map((candidate) => candidate.id);
-    await this.motion.spring(frames, (frame) => {
-      const index = order.indexOf(frame.id);
-      return index < 0 ? side * swipe.width : (index - targetIndex) * swipe.width;
-    });
+    const synced = withDeckPinnedSpring(
+      frames,
+      swipe.width,
+      (id) => Boolean(pages.find((p) => p.id === id)?.applet),
+      (frame) => {
+        const index = order.indexOf(frame.id);
+        return index < 0 ? side * swipe.width : (index - targetIndex) * swipe.width;
+      },
+    );
+    await this.motion.spring(synced.frames, synced.destination);
     if (this.generation !== swipe.generation) {
       return;
     }

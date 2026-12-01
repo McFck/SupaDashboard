@@ -1,15 +1,11 @@
 <script lang="ts">
   import type { Component } from 'svelte';
   import type { ControlFaceProps } from '../controls/model';
-  import {
-    effectiveSize,
-    layoutFor,
-    setLayoutItems,
-    type LayoutTarget,
-  } from '../layout/applet-layouts';
+  import { effectiveSize, layoutFor, type LayoutTarget } from '../layout/applet-layouts';
   import { controlTypes } from '../plugins/registry';
   import { settings } from '../settings/state.svelte';
   import DeckGrid from '../layout/ui/DeckGrid.svelte';
+  import { writeSlotItems } from '../layout/slot-edits';
   import { getAppletHostContext } from './context';
 
   let {
@@ -53,8 +49,8 @@
   function resolveSize(typeId: string) {
     return host && slot ? effectiveSize(host.applet.id, slot, typeId) : undefined;
   }
-  function writeItems(items: import('../layout/grid').Item[]) {
-    return target ? setLayoutItems(settings, target, items) : false;
+  function writeItems(items: import('../layout/grid').Item[], label: string) {
+    return target ? writeSlotItems(target, items, label) : false;
   }
   const selectedValue = $derived(selected === undefined ? (host?.selected ?? null) : selected);
   function selectSlot(selection: import('../layout/grid').Selection) {

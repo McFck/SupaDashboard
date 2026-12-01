@@ -5,11 +5,9 @@
   import { runtimeView } from '../../../app/runtime/state';
   import { settings } from '../../settings/state.svelte';
   import Icon from '../../controls/ui/Icon.svelte';
-  import { stepIslandTab, tabDisplayLabel, type IslandTab } from '../model';
+  import { stepIslandTab, type IslandTab } from '../model';
   import { resolveTabStatus } from '../status';
   import { IslandTabStrip } from './island-strip.svelte';
-
-  const SWIPE_THRESHOLD = 44;
 
   let {
     tabs,
@@ -29,61 +27,36 @@
     onselect: (tabId: string) => void;
   } = $props();
 
-  let tabListEl = $state<HTMLElement>();
-  let headerSwipeStart: { pointerId: number; x: number; y: number } | null = null;
-
   const showTabs = $derived(tabs.length > 1);
+  const pagesById = $derived(new Map(settings.deck.pages.map((entry) => [entry.id, entry])));
   const strip = new IslandTabStrip({
-    list: () => tabListEl,
-    activeId: () => activeId,
     selectTab: (tabId) => onselect(tabId),
+    canStep: () => tabs.length > 1,
+    stepTab: (direction) => {
+      const next = stepIslandTab(tabs, activeId, direction);
+      if (next) {
+        onselect(next.id);
+      }
+    },
   });
 
   $effect(() => {
     void [activeId, tabs.length, bodyWidth, $runtimeView.variables.revision];
-    void tick().then(() => strip.measure());
-  });
-
-  $effect(() => {
-    const list = tabListEl;
-    if (!list) {
-      return;
-    }
-    const observer = new ResizeObserver(() => strip.measure());
-    observer.observe(list);
-    return () => observer.disconnect();
+    let cancelled = false;
+    void tick().then(() => {
+      if (!cancelled) {
+        strip.measure();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   });
 
   onDestroy(() => strip.destroy());
 
-  function headerPointerDown(event: PointerEvent) {
-    if (event.button !== 0 || tabs.length <= 1) {
-      return;
-    }
-    if (event.target instanceof Element && event.target.closest('[role="tablist"]')) {
-      return;
-    }
-    headerSwipeStart = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-  }
-
-  function headerPointerUp(event: PointerEvent) {
-    if (!headerSwipeStart || headerSwipeStart.pointerId !== event.pointerId) {
-      return;
-    }
-    const dx = event.clientX - headerSwipeStart.x;
-    const dy = event.clientY - headerSwipeStart.y;
-    headerSwipeStart = null;
-    if (Math.abs(dx) >= SWIPE_THRESHOLD && Math.abs(dy) < 28 && Math.abs(dx) > Math.abs(dy) * 2) {
-      const next = stepIslandTab(tabs, activeId, dx < 0 ? 'next' : 'prev');
-      if (next) {
-        onselect(next.id);
-      }
-    }
-  }
-
-  function tabBadge(tab: IslandTab) {
-    const page = settings.deck.pages.find((entry) => entry.id === tab.pageId);
-    return resolveTabStatus(tab, page, settings.controls, $runtimeView.variables);
+  function tabLabel(tab: IslandTab) {
+    return tab.label?.trim() || pagesById.get(tab.pageId)?.name || 'Missing page';
   }
 </script>
 
@@ -93,9 +66,9 @@
   class="island-header flex shrink-0 items-center gap-2.5 px-3 py-2 {bottom
     ? 'border-t'
     : 'border-b'}"
-  onpointerdown={headerPointerDown}
-  onpointerup={headerPointerUp}
-  onpointercancel={() => (headerSwipeStart = null)}
+  onpointerdown={(event) => strip.headerPointerDown(event)}
+  onpointerup={(event) => strip.headerPointerUp(event)}
+  onpointercancel={() => strip.headerPointerCancel()}
 >
   {#if titleText}
     <span
@@ -107,7 +80,7 @@
   {/if}
   {#if showTabs}
     <div
-      bind:this={tabListEl}
+      use:strip.attachList
       role="tablist"
       tabindex="-1"
       aria-label={ariaLabel}
@@ -120,7 +93,7 @@
       onpointercancel={() => strip.pointerCancel()}
       onwheel={(event) => strip.wheel(event)}
     >
-      {#if strip.indicator.ready}
+      {#if strip.indicator}
         <span
           aria-hidden="true"
           class="island-pill-indicator"
@@ -130,8 +103,13 @@
       {/if}
       {#each tabs as tab (tab.id)}
         {@const selected = activeId === tab.id}
-        {@const badge = tabBadge(tab)}
-        {@const label = tabDisplayLabel(tab, settings.deck.pages)}
+        {@const badge = resolveTabStatus(
+          tab,
+          pagesById.get(tab.pageId),
+          settings.controls,
+          $runtimeView.variables,
+        )}
+        {@const label = tabLabel(tab)}
         <button
           type="button"
           role="tab"
@@ -151,7 +129,7 @@
           {/if}
           <span class="max-w-32 truncate">{label}</span>
           {#if badge}
-            {#if badge.text}
+            {#if badge.kind === 'text'}
               <Badge
                 data-island-badge
                 variant="outline"

@@ -6,6 +6,7 @@ import {
   addPage,
   deletePage,
   duplicatePage,
+  MAX_PAGES,
   pageAfterRemoval,
   renamePage,
   reorderPage,
@@ -51,6 +52,19 @@ const second = page('page-b', 4, [
 ]);
 
 describe('page helpers', () => {
+  it('counts only regular pages toward the limit when adding or duplicating a page', () => {
+    const minis = Array.from({ length: MAX_PAGES }, (_, index) => ({
+      ...page(`tab-${index}`),
+      island: true as const,
+    }));
+    expect(addPage([first, ...minis], [])?.page.name).toBe('Page 1');
+    expect(duplicatePage([first, ...minis], first.id, [control('shared')], {})?.page.name).toBe(
+      'page-a copy',
+    );
+    const regular = minis.map((tab) => ({ ...tab, island: false as const }));
+    expect(addPage(regular, [])).toBeUndefined();
+  });
+
   it('adds blank pages with selected geometry and the next unused display name', () => {
     const custom = { ...first, name: 'Page 1', rows: 9, cols: 7, gap: 20, items: [] };
     const existing = { ...second, name: 'Page 2' };

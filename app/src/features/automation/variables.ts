@@ -79,6 +79,34 @@ function nameKey(name: string) {
   return normalizeName(name).toLocaleLowerCase();
 }
 
+function matchesVariableKey(definition: VariableDefinition, lowered: string) {
+  return [definition.name, ...(definition.aliases ?? [])].some(
+    (alias) => alias.trim().toLocaleLowerCase() === lowered,
+  );
+}
+
+/** Finds a variable by exact ID or case-insensitive name/alias inside a snapshot's record map. */
+export function findVariableRecord(
+  records: Readonly<Record<string, Readonly<VariableRecord>>>,
+  key: string,
+  excludeId?: string,
+): Readonly<VariableRecord> | undefined {
+  const direct = records[key];
+  if (direct && direct.definition.id !== excludeId) {
+    return direct;
+  }
+  const lowered = key.trim().toLocaleLowerCase();
+  if (!lowered) {
+    return undefined;
+  }
+  for (const record of Object.values(records)) {
+    if (record.definition.id !== excludeId && matchesVariableKey(record.definition, lowered)) {
+      return record;
+    }
+  }
+  return undefined;
+}
+
 function isDefinition(value: unknown): value is VariableDefinition {
   return (
     isRecord(value) &&
@@ -273,7 +301,7 @@ export class VariableStore {
     return true;
   }
 
-  setFormula(id: string, formula: unknown, actor: string = 'user') {
+  setFormula(id: string, formula: unknown, actor: string = 'user', staticValue?: unknown) {
     const current = this.mustGet(id);
     this.assertOwner(current, actor);
     if (
@@ -282,14 +310,20 @@ export class VariableStore {
     ) {
       throw new Error('Variable formula is invalid');
     }
+    let value: VariableValue = current.value;
+    if (formula === undefined && staticValue !== undefined) {
+      assertValue(current.definition.type, staticValue, current.definition.options);
+      value = staticValue;
+    }
     const { formula: _prev, ...rest } = current.definition;
     const definition: VariableDefinition = formula
       ? { ...rest, formula: structuredClone(formula) }
       : rest;
-    this.records.set(id, { ...current, definition });
+    const next: VariableRecord = { definition, value };
+    this.records.set(id, next);
     this.recomputeValues();
     this.changed(true);
-    return structuredClone(this.records.get(id)!);
+    return structuredClone(this.records.get(id) ?? next);
   }
 
   remove(id: string, actor: string = 'user') {
@@ -348,14 +382,7 @@ export class VariableStore {
       return undefined;
     }
     for (const record of this.records.values()) {
-      if (record.definition.id === excludeId) {
-        continue;
-      }
-      if (
-        [record.definition.name, ...(record.definition.aliases ?? [])].some(
-          (alias) => alias.trim().toLocaleLowerCase() === lowered,
-        )
-      ) {
+      if (record.definition.id !== excludeId && matchesVariableKey(record.definition, lowered)) {
         return record;
       }
     }
@@ -429,9 +456,15 @@ export class VariableStore {
   }
 
   private assertWritable(record: VariableRecord, actor: string) {
-    if (actor === 'user' && record.definition.readOnly) throw new Error('Variable is read-only');
-    if (actor !== 'user' && record.definition.owner !== actor)
+    if (actor === 'user' && record.definition.readOnly) {
+      throw new Error('Variable is read-only');
+    }
+    if (actor === 'user' && record.definition.formula) {
+      throw new Error('Variable is computed by rules');
+    }
+    if (actor !== 'user' && record.definition.owner !== actor) {
       throw new Error('Plugin cannot write another owner’s variable');
+    }
   }
 
   private changed(persistentChanged: boolean) {

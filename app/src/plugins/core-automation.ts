@@ -8,7 +8,10 @@ const pageParam: Param = {
   key: 'page',
   label: 'Page',
   type: 'select',
-  suggestions: () => settings.deck.pages.map((page) => ({ value: page.id, label: page.name })),
+  suggestions: () =>
+    settings.deck.pages
+      .filter((page) => !page.island)
+      .map((page) => ({ value: page.id, label: page.name })),
 };
 
 function pageRuntime(context: ActionContext | undefined) {
@@ -70,7 +73,10 @@ export function registerCoreAutomation(api: PluginApi) {
     run: (args, context) => {
       const runtime = pageRuntime(context);
       const pageId = args.page;
-      if (typeof pageId !== 'string' || !settings.deck.pages.some((page) => page.id === pageId)) {
+      if (
+        typeof pageId !== 'string' ||
+        !settings.deck.pages.some((page) => !page.island && page.id === pageId)
+      ) {
         throw new Error('Page is unavailable');
       }
       runtime.changePage(pageId, 'action', context?.eventAncestry);

@@ -49,14 +49,15 @@ export function addPage(
   sourcePageId?: string,
   appletLayouts: AppletLayouts = {},
 ) {
-  if (pages.length >= MAX_PAGES) return undefined;
-  const source = pageById(pages, sourcePageId);
+  const regular = pages.filter((page) => !page.island);
+  if (regular.length >= MAX_PAGES) return undefined;
+  const source = pageById(regular, sourcePageId);
   if (!source) return undefined;
   const id = newGlobalId('page', allIds(pages, controls, appletLayouts));
   if (!id) return undefined;
   const page: Page = {
     id,
-    name: nextPageName(pages),
+    name: nextPageName(regular),
     rows: source.rows,
     cols: source.cols,
     size: source.size,
@@ -85,7 +86,7 @@ export function duplicatePage(
   variants: Settings['variants'],
   appletLayouts: AppletLayouts = {},
 ) {
-  if (pages.length >= MAX_PAGES) return undefined;
+  if (pages.filter((page) => !page.island).length >= MAX_PAGES) return undefined;
   const source = pages.find((page) => page.id === pageId);
   if (!source) return undefined;
   const sourceControls = new Map(controls.map((control) => [control.id, control]));
@@ -175,10 +176,11 @@ export function pageById(pages: readonly Page[], id: string | undefined) {
   return pages.find((page) => page.id === id) ?? pages[0];
 }
 
-/** Pages included in swipe navigation and page dots; falls back to all pages if every page is hidden. */
+/** Pages included in swipe navigation and page dots; falls back to hidden regular pages when needed. */
 export function swipeablePages(pages: readonly Page[]): Page[] {
-  const visible = pages.filter((page) => !page.hidden);
-  return visible.length ? visible : [...pages];
+  const regular = pages.filter((page) => !page.island);
+  const visible = regular.filter((page) => !page.hidden);
+  return visible.length ? visible : regular;
 }
 
 /** First page in tab order whose auto-switch ruleset has a matching rule. */
@@ -187,6 +189,9 @@ export function matchedAutoSwitchPage(
   env: PredicateEnvironment,
 ): Page | undefined {
   for (const page of pages) {
+    if (page.island) {
+      continue;
+    }
     const rules = page.autoSwitch?.rules;
     if (!rules?.length) {
       continue;

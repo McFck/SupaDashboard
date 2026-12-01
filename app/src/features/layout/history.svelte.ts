@@ -21,13 +21,14 @@ export class SnapshotHistory<T> {
   private cursor = 0;
   private pending: T | undefined;
   private pendingLabel = '';
+  private pendingUndoNotice: string | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     initial: T,
     private apply: (snapshot: T) => void,
     private update: (status: Status) => void,
-    private recorded: (label: string) => void = () => {},
+    private recorded: (label: string, undoNotice?: string) => void = () => {},
     private delay = 400,
     private limit = 100,
   ) {
@@ -60,9 +61,10 @@ export class SnapshotHistory<T> {
   }
 
   /** A discrete command: closes the open step, then records the change that follows as its own step. */
-  commit(label: string, current: T) {
+  commit(label: string, current: T, undoNotice?: string) {
     this.close(current);
     this.label(label);
+    this.pendingUndoNotice = undoNotice;
   }
 
   /** A continuous edit (slider, colour drag) calls this per tick; one label extends one debounced step. */
@@ -87,6 +89,7 @@ export class SnapshotHistory<T> {
       clearTimeout(this.timer);
       this.timer = setTimeout(() => {
         this.pendingLabel = '';
+        this.pendingUndoNotice = undefined;
         this.timer = undefined;
       }, this.delay);
     }
@@ -98,7 +101,9 @@ export class SnapshotHistory<T> {
     const next = this.pending;
     this.pending = undefined;
     const label = this.pendingLabel || 'Change settings';
+    const undoNotice = this.pendingUndoNotice;
     this.pendingLabel = '';
+    this.pendingUndoNotice = undefined;
     if (next === undefined || JSON.stringify(next) === JSON.stringify(this.states[this.cursor])) {
       this.publish();
       return;
@@ -114,7 +119,7 @@ export class SnapshotHistory<T> {
       this.cursor--;
     }
     this.publish();
-    if (notify) this.recorded(label);
+    if (notify) this.recorded(label, undoNotice);
   }
 
   undo() {
@@ -136,6 +141,7 @@ export class SnapshotHistory<T> {
     this.timer = undefined;
     this.pending = undefined;
     this.pendingLabel = '';
+    this.pendingUndoNotice = undefined;
     this.states = [structuredClone(next)];
     this.labels = [];
     this.cursor = 0;
@@ -176,12 +182,25 @@ export function startHistory() {
     editableSnapshot($state.snapshot(settings)),
     applyEditableSettings,
     (status) => Object.assign(history, status),
-    (label) => {
+    (label, undoNotice) => {
       dismissUndoToast();
-      if (/^(delete|reset|paste|replace)/i.test(label))
+      if (undoNotice) {
+        const resized = JSON.stringify(editableSnapshot($state.snapshot(settings)));
+        undoToast = toast(undoNotice, {
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              if (JSON.stringify(editableSnapshot($state.snapshot(settings))) === resized) {
+                undo();
+              }
+            },
+          },
+        });
+      } else if (/^(delete|reset|paste|replace)/i.test(label)) {
         undoToast = toast(/^delete/i.test(label) ? 'Item deleted' : label, {
           action: { label: 'Revert', onClick: () => undo() },
         });
+      }
     },
   );
   onRemoteSettings((next) => {
@@ -195,8 +214,8 @@ export function startHistory() {
   });
 }
 
-export function commit(label: string): void {
-  timeline?.commit(label, editableSnapshot($state.snapshot(settings)));
+export function commit(label: string, undoNotice?: string): void {
+  timeline?.commit(label, editableSnapshot($state.snapshot(settings)), undoNotice);
 }
 export function labelEdit(label: string): void {
   timeline?.edit(label, editableSnapshot($state.snapshot(settings)));

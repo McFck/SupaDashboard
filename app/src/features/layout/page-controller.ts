@@ -37,11 +37,10 @@ export class PageController {
     },
   ) {
     const deck = host.getDeck();
-    this.priorOrder = deck.pages.map((page) => page.id);
+    const pages = deck.pages.filter((page) => !page.island);
+    this.priorOrder = pages.map((page) => page.id);
     const initial =
-      deck.pages.find((page) => page.id === deck.activePage && !page.hidden) ??
-      swipeablePages(deck.pages)[0] ??
-      pageById(deck.pages, deck.activePage);
+      pages.find((page) => page.id === deck.activePage && !page.hidden) ?? swipeablePages(pages)[0];
     this.activePage = initial?.id ?? this.priorOrder[0] ?? 'page-1';
     if (host.isOwner()) {
       deck.activePage = this.activePage;
@@ -57,7 +56,7 @@ export class PageController {
     const deck = this.host.getDeck();
     if (
       !this.host.isOwner() ||
-      !deck.pages.some((page) => page.id === pageId) ||
+      !deck.pages.some((page) => !page.island && page.id === pageId) ||
       pageId === this.activePage
     ) {
       return false;
@@ -98,7 +97,7 @@ export class PageController {
     const pages = this.host.getDeck().pages;
     while (this.history.length) {
       const target = this.history.pop()!;
-      if (target !== this.activePage && pages.some((page) => page.id === target)) {
+      if (target !== this.activePage && pages.some((page) => !page.island && page.id === target)) {
         return this.change(target, 'action', ancestry, { pushHistory: false });
       }
     }
@@ -164,7 +163,8 @@ export class PageController {
     return false;
   }
 
-  reconcile(pages = this.host.getDeck().pages) {
+  reconcile(deckPages = this.host.getDeck().pages) {
+    const pages = deckPages.filter((page) => !page.island);
     const valid = new Set(pages.map((page) => page.id));
     this.history = this.history.filter((id) => valid.has(id));
     if (this.autoReturnPage && !valid.has(this.autoReturnPage)) {

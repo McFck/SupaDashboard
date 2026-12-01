@@ -2,9 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { VariableSnapshot, VariableValue } from '../automation/variables';
 import type { ControlConfig } from '../controls/model';
 import { DEFAULT_PAGE, DEFAULTS } from '../settings/defaults';
+import { migrate } from '../settings/normalize';
+import { settings } from '../settings/state.svelte';
+import { resizePinnedIsland } from './commands';
+import { cropPageLayout } from './layout';
 import type { IslandTab } from './model';
 import {
-  cropPageLayout,
   normalizeIslandOptions,
   normalizePinnedIslands,
   resolveActiveTab,
@@ -43,6 +46,56 @@ function variable(value: VariableValue, available = true): VariableSnapshot {
 }
 
 describe('island options', () => {
+  it('keeps the original widgets after increasing a right dock and restoring its column count', () => {
+    const previous = structuredClone(settings);
+    try {
+      const items = [
+        { id: 'one', control: 'button', x: 0, y: 0, w: 1, h: 1 },
+        { id: 'two', control: 'volume', x: 1, y: 2, w: 1, h: 3 },
+      ];
+      settings.deck.pages = [
+        { ...DEFAULT_PAGE, items: [] },
+        { ...DEFAULT_PAGE, id: 'mini', island: true, rows: 5, cols: 2, items },
+        {
+          ...DEFAULT_PAGE,
+          id: 'legacy',
+          island: true,
+          rows: 5,
+          cols: 3,
+          items: [
+            { ...items[0], id: 'legacy-button' },
+            { ...items[1], id: 'legacy-volume', x: 2 },
+          ],
+        },
+      ];
+      settings.controls = [
+        { id: 'button', type: 'button', name: 'Button', variants: [] },
+        { id: 'volume', type: 'slider', name: 'Volume', variants: [] },
+      ];
+      settings.deck.pinnedIslands = normalizePinnedIslands([
+        { id: 'right', edge: 'right', size: 2, tabs: [{ pageId: 'mini' }, { pageId: 'legacy' }] },
+      ]);
+
+      expect(resizePinnedIsland('right', 3)).toBe(true);
+      expect(settings.deck.pages[1]).toMatchObject({ rows: 5, cols: 3, items });
+      expect(settings.deck.pages[2]).toMatchObject({ cols: 4 });
+      Object.assign(settings, migrate(structuredClone(settings)));
+      expect(settings.deck.pages[2]).toMatchObject({ cols: 4 });
+      expect(resizePinnedIsland('right', 2)).toBe(true);
+      expect(settings.deck.pages[1]).toMatchObject({ rows: 5, cols: 2, items });
+      expect(settings.deck.pages[2]).toMatchObject({
+        cols: 3,
+        items: [
+          { ...items[0], id: 'legacy-button' },
+          { ...items[1], id: 'legacy-volume', x: 2 },
+        ],
+      });
+      expect(settings.controls.map((control) => control.id)).toEqual(['button', 'volume']);
+    } finally {
+      Object.assign(settings, previous);
+    }
+  });
+
   it('normalizes titles, tab ids, and pinned sizes without changing valid selections', () => {
     expect(
       normalizeIslandOptions({
@@ -133,12 +186,12 @@ describe('tab status', () => {
   const explicit: IslandTab = { id: 'tab', pageId: 'page-1', statusVariable: 'status' };
 
   it.each([
-    [true, {}],
+    [true, { kind: 'dot' }],
     [false, null],
-    [3, { text: '3' }],
+    [3, { kind: 'text', text: '3' }],
     [0, null],
     [-2, null],
-    ['playing', { text: 'playing' }],
+    ['playing', { kind: 'text', text: 'playing' }],
     ['idle', null],
     ['off', null],
   ] as const)('resolves explicit variable value %j', (value, expected) => {
@@ -148,10 +201,10 @@ describe('tab status', () => {
   it('honors dot, value, and off modes and unavailable variables', () => {
     expect(
       resolveTabStatus({ ...explicit, statusMode: 'dot' }, DEFAULT_PAGE, [], variable(5)),
-    ).toEqual({});
+    ).toEqual({ kind: 'dot' });
     expect(
       resolveTabStatus({ ...explicit, statusMode: 'value' }, DEFAULT_PAGE, [], variable(5)),
-    ).toEqual({ text: '5' });
+    ).toEqual({ kind: 'text', text: '5' });
     expect(
       resolveTabStatus({ ...explicit, statusMode: 'off' }, DEFAULT_PAGE, [], variable(5)),
     ).toBeNull();
@@ -185,7 +238,7 @@ describe('tab status', () => {
       },
     ];
     expect(inferTabStatusVariable(page, controls)).toBe('status');
-    expect(resolveTabStatus(tabs[0], page, controls, variable(true))).toEqual({});
+    expect(resolveTabStatus(tabs[0], page, controls, variable(true))).toEqual({ kind: 'dot' });
     expect(inferTabStatusVariable(undefined, controls)).toBeUndefined();
   });
 
@@ -211,7 +264,7 @@ describe('tab status', () => {
         [],
         variable(2),
       ),
-    ).toEqual({ text: '2 in VC' });
+    ).toEqual({ kind: 'text', text: '2 in VC' });
     expect(
       resolveTabStatus(
         { id: 't', pageId: 'page-1', statusTemplate: 'Mic: {{status}}' },
@@ -219,7 +272,7 @@ describe('tab status', () => {
         [],
         variable(false),
       ),
-    ).toEqual({ text: 'Mic: Off' });
+    ).toEqual({ kind: 'text', text: 'Mic: Off' });
     expect(
       resolveTabStatus(
         { id: 't', pageId: 'page-1', statusTemplate: '{{status}}' },
@@ -228,6 +281,9 @@ describe('tab status', () => {
         variable(false),
       ),
     ).toBeNull();
+    const aliased = variable('Active');
+    aliased.records.status.definition.aliases = ['OldStatus'];
+    expect(renderStatusTemplate('{{oldstatus}}', aliased)).toBe('Active');
   });
 });
 

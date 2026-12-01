@@ -1,6 +1,8 @@
 <script lang="ts">
   // Right-hand panel of the layout editor. Everything edits the live settings, so the dashboard updates as you type.
   import type { Trigger } from '../../automation/scenario';
+  import type { IslandPageSource } from '../../islands/model';
+  import PinnedIslandsEditor from '../../islands/editor/PinnedIslandsEditor.svelte';
   import { controlTypes } from '../../plugins/registry';
   import { controlById, settings } from '../../settings/state.svelte';
   import type { Page } from '../../settings/schema';
@@ -14,14 +16,26 @@
     selection,
     onselect,
     oneditScenario,
-    oneditPage,
+    onopenIslandTabs,
+    oneditIslandLayout,
+    onopenplugin,
+    pinnedOpen,
+    onclosePinned,
+    focusedPinned = null,
+    islandSource,
     page,
     layoutTarget,
   }: {
     selection: Selection;
     onselect: (s: Selection, target?: LayoutTarget) => void;
     oneditScenario: (controlId: string, itemId: string, trigger?: Trigger) => void;
-    oneditPage?: (pageId: string) => void;
+    onopenIslandTabs?: (source: IslandPageSource) => void;
+    oneditIslandLayout: (source: IslandPageSource) => void;
+    onopenplugin: (id: string) => void;
+    pinnedOpen: boolean;
+    onclosePinned: () => void;
+    focusedPinned?: { id: string; seq: number } | null;
+    islandSource?: IslandPageSource;
     page: Page;
     layoutTarget: LayoutTarget;
   } = $props();
@@ -39,14 +53,22 @@
 </script>
 
 <aside class="flex h-full w-full min-w-0 flex-col bg-sidebar">
-  {#if control && item && controlTypes.has(control.type)}
+  {#if pinnedOpen && !selection}
+    <PinnedIslandsEditor
+      {focusedPinned}
+      onopenTabs={onopenIslandTabs}
+      oneditLayout={oneditIslandLayout}
+      onback={onclosePinned}
+    />
+  {:else if control && item && controlTypes.has(control.type)}
     <WidgetInspector
       {control}
       {item}
       {layoutTarget}
       {onselect}
       {oneditScenario}
-      {oneditPage}
+      {onopenIslandTabs}
+      {oneditIslandLayout}
     />
   {:else if cell}
     <AddWidgetPicker
@@ -57,7 +79,8 @@
   {:else}
     <DeckSettings
       {page}
-      {oneditPage}
+      {islandSource}
+      {onopenplugin}
     />
   {/if}
 </aside>

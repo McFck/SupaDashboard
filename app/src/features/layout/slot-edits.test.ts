@@ -23,6 +23,48 @@ const button = (id: string): ControlConfig => ({
 });
 
 describe('grid shrink', () => {
+  it('removes private tabs after the last linked island is deleted, including a nested cycle', () => {
+    const before = structuredClone(settings);
+    try {
+      const island = {
+        ...button('island'),
+        type: 'island',
+        options: { tabs: [{ id: 'tab', pageId: 'mini' }] },
+      };
+      const place = (id: string, control: string, x: number) => ({
+        id,
+        control,
+        x,
+        y: 0,
+        w: 1,
+        h: 1,
+      });
+      settings.deck.pages = [
+        { ...DEFAULT_PAGE, id: 'one', cols: 2, items: [place('outer-1', island.id, 1)] },
+        { ...DEFAULT_PAGE, id: 'two', cols: 2, items: [place('outer-2', island.id, 1)] },
+        {
+          ...DEFAULT_PAGE,
+          id: 'mini',
+          island: true,
+          items: [place('cycle', island.id, 0), place('widget', 'nested', 1)],
+        },
+      ];
+      settings.controls = [island, button('nested')];
+      settings.appletLayouts = {};
+
+      settings.deck.pages[0].cols = 1;
+      finishGridResize('one', { rows: DEFAULT_PAGE.rows, cols: 2 });
+      expect(settings.deck.pages.some((page) => page.id === 'mini')).toBe(true);
+
+      settings.deck.pages[1].cols = 1;
+      finishGridResize('two', { rows: DEFAULT_PAGE.rows, cols: 2 });
+      expect(settings.deck.pages.map((page) => page.id)).toEqual(['one', 'two']);
+      expect(settings.controls).toEqual([]);
+    } finally {
+      Object.assign(settings, before);
+    }
+  });
+
   it('never leaves a configured control without a placement for a later page delete to discard', () => {
     const before = structuredClone(settings);
     try {

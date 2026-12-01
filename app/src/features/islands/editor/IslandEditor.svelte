@@ -9,31 +9,28 @@
   import Row from '../../../panel/ui/Row.svelte';
   import Section from '../../../panel/ui/Section.svelte';
   import { updateIslandControlOptions } from '../commands';
-  import { readIslandOptions } from '../model';
-  import IslandTabsDialog from './IslandTabsDialog.svelte';
-
-  const TRANSITION_OPTIONS = [
-    { value: 'slide', label: 'Slide' },
-    { value: 'fade', label: 'Fade' },
-    { value: 'scale', label: 'Scale' },
-    { value: 'none', label: 'None' },
-  ];
+  import {
+    ISLAND_TRANSITION_OPTIONS,
+    isIslandHeader,
+    isIslandTransition,
+    readIslandOptions,
+    type IslandPageSource,
+  } from '../model';
 
   let {
     control,
-    currentPageId,
-    oneditpage,
+    onopenTabs,
+    oneditLayout,
   }: {
     control: ControlConfig;
-    currentPageId?: string;
-    oneditpage?: (pageId: string) => void;
+    onopenTabs?: (source: IslandPageSource) => void;
+    oneditLayout: (source: IslandPageSource) => void;
   } = $props();
 
-  let tabsOpen = $state(false);
   const options = $derived(readIslandOptions(control.options));
 
   function setHeader(value: string) {
-    if (value === 'auto' || value === 'top' || value === 'bottom') {
+    if (isIslandHeader(value)) {
       updateIslandControlOptions(
         control.id,
         (current) => ({ ...current, header: value }),
@@ -43,7 +40,7 @@
   }
 
   function setTransition(value: string) {
-    if (value === 'slide' || value === 'fade' || value === 'scale' || value === 'none') {
+    if (isIslandTransition(value)) {
       updateIslandControlOptions(
         control.id,
         (current) => ({ ...current, transition: value === 'slide' ? undefined : value }),
@@ -54,6 +51,7 @@
 </script>
 
 <Section title="Island">
+  <Button onclick={() => oneditLayout({ kind: 'control', id: control.id })}>Edit layout</Button>
   <Row label="Title">
     <Input
       aria-label="Island title"
@@ -96,7 +94,7 @@
       class="w-48"
       aria-label="Island transition"
       value={options.transition ?? 'slide'}
-      options={TRANSITION_OPTIONS}
+      options={[...ISLAND_TRANSITION_OPTIONS]}
       onchange={setTransition}
     />
   </Row>
@@ -104,7 +102,7 @@
     <Button
       variant="secondary"
       class="w-full justify-between"
-      onclick={() => (tabsOpen = true)}
+      onclick={() => onopenTabs?.({ kind: 'control', id: control.id })}
     >
       <span class="flex items-center gap-2"><PanelsTopLeft />Tabs</span>
       <Badge
@@ -114,14 +112,3 @@
     </Button>
   </div>
 </Section>
-
-<IslandTabsDialog
-  bind:open={tabsOpen}
-  title={options.title || control.name || 'Tabs'}
-  tabs={options.tabs}
-  excludePageIds={currentPageId ? [currentPageId] : []}
-  defaultGrid={{ rows: 2, cols: 3 }}
-  onsave={(tabs) =>
-    updateIslandControlOptions(control.id, (current) => ({ ...current, tabs }), 'Island tabs')}
-  {oneditpage}
-/>

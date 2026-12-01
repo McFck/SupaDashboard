@@ -68,6 +68,10 @@ describe('runtime requests from other windows', () => {
       request('setVariableFormula', { id: 'v', formula: 'broken' }),
     ],
     ['formula without an id', request('setVariableFormula', { formula: null })],
+    [
+      'formula clear with an invalid static value',
+      request('setVariableFormula', { id: 'v', formula: null, value: {} }),
+    ],
     ['delete without an id', request('deleteVariable', { id: 3 })],
   ])('rejects %s without touching the runtime', async (_name, malformed) => {
     const { runtime, touched } = fakeRuntime();

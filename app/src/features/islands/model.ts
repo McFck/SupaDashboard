@@ -1,31 +1,38 @@
 // Island model: shared types, validation, normalization, and lookup for both on-page island tiles and pinned islands.
 import { isRecord } from '../automation/plain-data';
 import type { ControlConfig } from '../controls/model';
-import { inside, type DeckSizing, type Item } from '../layout/grid';
 import type { Page, Settings } from '../settings/schema';
 
 export const ISLAND_EDGES = ['right', 'left', 'bottom', 'top'] as const;
 export const ISLAND_HEADERS = ['auto', 'top', 'bottom'] as const;
 export const ISLAND_TRANSITIONS = ['slide', 'fade', 'scale', 'none'] as const;
 export const ISLAND_STATUS_MODES = ['auto', 'dot', 'value', 'off'] as const;
+export const ISLAND_TRANSITION_OPTIONS: readonly { value: IslandTransition; label: string }[] = [
+  { value: 'slide', label: 'Slide' },
+  { value: 'fade', label: 'Fade' },
+  { value: 'scale', label: 'Scale' },
+  { value: 'none', label: 'None' },
+];
 export const MAX_PINNED_ISLANDS = 4;
 /** Pinned island dock thickness in visible rows (top/bottom) or columns (left/right). */
 export const PINNED_SIZE = { min: 1, max: 3, default: 2 } as const;
-
-const HORIZONTAL_DOCK_PERCENT: Readonly<Record<number, number>> = { 1: 18, 2: 30, 3: 42 };
-const VERTICAL_DOCK_PERCENT: Readonly<Record<number, number>> = { 1: 22, 2: 36, 3: 48 };
-
-export function pinnedDockPercent(edge: IslandEdge, size: number): number {
-  const bands = Math.min(PINNED_SIZE.max, Math.max(PINNED_SIZE.min, Math.round(size)));
-  return edge === 'left' || edge === 'right'
-    ? HORIZONTAL_DOCK_PERCENT[bands]
-    : VERTICAL_DOCK_PERCENT[bands];
-}
 
 export type IslandEdge = (typeof ISLAND_EDGES)[number];
 export type IslandHeaderMode = (typeof ISLAND_HEADERS)[number];
 export type IslandTransition = (typeof ISLAND_TRANSITIONS)[number];
 export type IslandStatusMode = (typeof ISLAND_STATUS_MODES)[number];
+
+export function isIslandEdge(value: unknown): value is IslandEdge {
+  return (ISLAND_EDGES as readonly unknown[]).includes(value);
+}
+
+export function isIslandHeader(value: unknown): value is IslandHeaderMode {
+  return (ISLAND_HEADERS as readonly unknown[]).includes(value);
+}
+
+export function isIslandTransition(value: unknown): value is IslandTransition {
+  return (ISLAND_TRANSITIONS as readonly unknown[]).includes(value);
+}
 
 export type IslandTab = {
   id: string;
@@ -51,7 +58,7 @@ export type PinnedIsland = {
   enabled: boolean;
   title?: string;
   edge: IslandEdge;
-  /** Viewport percentage along its docked axis (width for left/right, height for top/bottom). */
+  /** Dock thickness in visible rows (top/bottom) or columns (left/right), 1..3. */
   size: number;
   header: IslandHeaderMode;
   transition?: IslandTransition;
@@ -67,6 +74,19 @@ export type IslandSummary = {
   tabs: readonly IslandTab[];
 };
 
+export type IslandPageSource = {
+  kind: 'pinned' | 'control';
+  id: string;
+};
+
+export function islandPagesOwnedBy(controls: readonly ControlConfig[]) {
+  return controls.flatMap((control) =>
+    control.type === 'island'
+      ? readIslandOptions(control.options).tabs.map((tab) => tab.pageId)
+      : [],
+  );
+}
+
 function uniqueId(value: unknown, used: Set<string>, base: string) {
   if (typeof value === 'string' && value.trim() && !used.has(value.trim())) {
     const clean = value.trim();
@@ -80,6 +100,22 @@ function uniqueId(value: unknown, used: Set<string>, base: string) {
   }
   used.add(id);
   return id;
+}
+
+export function cleanIslandTab(tab: IslandTab): IslandTab {
+  const label = tab.label?.trim();
+  const statusTemplate = tab.statusTemplate?.trim();
+  const statusVariable = statusTemplate ? undefined : tab.statusVariable?.trim();
+  const statusMode = tab.statusMode && tab.statusMode !== 'auto' ? tab.statusMode : undefined;
+  return {
+    id: tab.id,
+    pageId: tab.pageId.trim(),
+    ...(label ? { label } : {}),
+    ...(tab.icon ? { icon: tab.icon } : {}),
+    ...(statusVariable ? { statusVariable } : {}),
+    ...(statusTemplate ? { statusTemplate } : {}),
+    ...(statusMode ? { statusMode } : {}),
+  };
 }
 
 function normalizeTab(raw: unknown, usedIds: Set<string>): IslandTab {
@@ -104,19 +140,15 @@ function normalizeTab(raw: unknown, usedIds: Set<string>): IslandTab {
   ) {
     throw new Error('Island tab status mode is unknown');
   }
-  const label = raw.label?.trim();
-  const statusVariable = raw.statusVariable?.trim();
-  const statusTemplate = raw.statusTemplate?.trim();
-  const statusMode = raw.statusMode as IslandStatusMode | undefined;
-  return {
+  return cleanIslandTab({
     id: uniqueId(raw.id, usedIds, 'tab'),
-    pageId: raw.pageId.trim(),
-    ...(label ? { label } : {}),
-    ...(raw.icon ? { icon: raw.icon } : {}),
-    ...(statusVariable ? { statusVariable } : {}),
-    ...(statusTemplate ? { statusTemplate } : {}),
-    ...(statusMode && statusMode !== 'auto' ? { statusMode } : {}),
-  };
+    pageId: raw.pageId,
+    label: raw.label,
+    icon: raw.icon,
+    statusVariable: raw.statusVariable,
+    statusTemplate: raw.statusTemplate,
+    statusMode: raw.statusMode as IslandStatusMode | undefined,
+  });
 }
 
 function normalizeTabs(raw: unknown): IslandTab[] {
@@ -314,42 +346,4 @@ export function tabDisplayLabel(tab: IslandTab, pages: readonly Page[]): string 
     return tab.label.trim();
   }
   return pages.find((page) => page.id === tab.pageId)?.name ?? 'Missing page';
-}
-
-export function islandTabOptions(control: ControlConfig): IslandOptions {
-  return readIslandOptions(control.options);
-}
-
-/** Crops empty outer rows/columns of a page so widgets inside an island fill the available space cleanly. */
-export function cropPageLayout(page: Page): {
-  rows: number;
-  cols: number;
-  size: number;
-  sizing: DeckSizing;
-  gap: number;
-  items: Item[];
-} {
-  const valid = page.items.filter((item) => inside(item, page));
-  const gap = Math.min(page.gap, 8);
-  if (!valid.length) {
-    return { rows: page.rows, cols: page.cols, size: page.size, sizing: 'auto', gap, items: [] };
-  }
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const item of valid) {
-    minX = Math.min(minX, item.x);
-    minY = Math.min(minY, item.y);
-    maxX = Math.max(maxX, item.x + item.w);
-    maxY = Math.max(maxY, item.y + item.h);
-  }
-  return {
-    rows: Math.max(1, maxY - minY),
-    cols: Math.max(1, maxX - minX),
-    size: page.size,
-    sizing: 'auto',
-    gap,
-    items: valid.map((item) => ({ ...item, x: item.x - minX, y: item.y - minY })),
-  };
 }

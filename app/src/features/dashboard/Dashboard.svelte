@@ -1,7 +1,7 @@
 <script lang="ts">
   // The dashboard window: transparent and frameless; a colour backdrop, or the native wallpaper window below it,
   // sits behind the applet.
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
   import AppletHost from '../applets/AppletHost.svelte';
   import { appletFor } from '../applets/deck';
@@ -13,41 +13,51 @@
   import { DashboardWindow } from './dashboard-window.svelte';
   import { DashboardCursor } from './dashboard-cursor.svelte';
   import { DragGaps } from './drag-gaps.svelte';
-  import { pageOffset } from './page-motion';
+  import { DECK_PINNED_LAYER, deckPinnedOffset, pageOffset } from './page-motion';
   import { Pager } from './pager.svelte';
   import PageDots from './PageDots.svelte';
   import ResizeGrips from './ResizeGrips.svelte';
-  import PinnedIslands from '../islands/ui/PinnedIslands.svelte';
-  import { islandTabOptions, resolveActiveTab } from '../islands/model';
+  import IslandDocks from '../islands/ui/IslandDocks.svelte';
+  import { pinnedDockPercent } from '../islands/layout';
+  import { readIslandOptions, resolveActiveTab } from '../islands/model';
 
   const { requestPageChange } = runtimeCommands;
 
-  const page = $derived(
-    pageById(settings.deck.pages, $runtimeView.activePage || settings.deck.activePage)!,
-  );
+  const deckPages = $derived(settings.deck.pages.filter((candidate) => !candidate.island));
+  const page = $derived(pageById(deckPages, $runtimeView.activePage || settings.deck.activePage)!);
   const bg = $derived(settings.display.background);
   const carouselPages = $derived(swipeablePages(settings.deck.pages));
   const pagerPages = $derived(
     carouselPages.some((candidate) => candidate.id === page.id) ? carouselPages : [page],
   );
   const showDots = $derived(carouselPages.length > 1);
-  const activePinned = $derived(
+  const enabledPinned = $derived(
     (settings.deck.pinnedIslands ?? []).filter(
-      (island) =>
-        island.enabled && island.tabs.length > 0 && (!page.applet || island.showOnApplets),
+      (island) => island.enabled && island.tabs.length > 0,
     ),
   );
-  const pinnedTop = $derived(activePinned.find((island) => island.edge === 'top'));
-  const pinnedBottom = $derived(activePinned.find((island) => island.edge === 'bottom'));
-  const pinnedLeft = $derived(activePinned.find((island) => island.edge === 'left'));
-  const pinnedRight = $derived(activePinned.find((island) => island.edge === 'right'));
+  // Pins shown on applets stay docked outside the pager.
+  const persistentPinned = $derived(enabledPinned.filter((island) => island.showOnApplets));
+  const deckPinned = $derived(enabledPinned.filter((island) => !island.showOnApplets));
+  const deckInsets = $derived.by(() => {
+    const inset = { top: 0, right: 0, bottom: 0, left: 0 };
+    for (const island of deckPinned) {
+      inset[island.edge] = pinnedDockPercent(island.edge, island.size);
+    }
+    return inset;
+  });
+  const activePinned = $derived(page.applet ? persistentPinned : enabledPinned);
 
   let shell: HTMLDivElement;
   let pageHost: HTMLDivElement;
+  let pageHostWidth = $state(0);
   let gaps = $state<DragGaps>();
   let cursor = $state<DashboardCursor>();
   let shownPage = '';
   let suppressClick = false;
+
+  const isAppletPage = (id: string) =>
+    Boolean(settings.deck.pages.find((candidate) => candidate.id === id)?.applet);
 
   const dashboard = new DashboardWindow(
     () => settings.display,
@@ -68,6 +78,9 @@
     },
     onChanged: () => gaps?.schedule(),
   });
+  const deckOverlayOffset = $derived(
+    deckPinned.length ? deckPinnedOffset(pager.frames, pageHostWidth, isAppletPage) : null,
+  );
 
   $effect(() => {
     const visiblePages = new Set(
@@ -83,7 +96,7 @@
     for (const item of page.items) {
       const control = settings.controls.find((entry) => entry.id === item.control);
       if (control?.type === 'island') {
-        const active = resolveActiveTab(islandTabOptions(control).tabs, tabs[control.id]);
+        const active = resolveActiveTab(readIslandOptions(control.options).tabs, tabs[control.id]);
         if (active) {
           visiblePages.add(active.pageId);
         }
@@ -96,9 +109,6 @@
     const dashboardCursor = new DashboardCursor(document.documentElement);
     cursor = dashboardCursor;
     pager.start();
-    const resize = () => pager.resize();
-    window.addEventListener('resize', resize);
-    document.addEventListener('fullscreenchange', resize);
     const dragGaps = new DragGaps(shell, pageHost, () => pager.busy);
     gaps = dragGaps;
     dashboard.start();
@@ -109,8 +119,6 @@
       pager.destroy();
       setMediaContentPages([]);
       dragGaps.destroy();
-      window.removeEventListener('resize', resize);
-      document.removeEventListener('fullscreenchange', resize);
     };
   });
 
@@ -133,15 +141,21 @@
     for (const item of active.items) {
       void [item.x, item.y, item.w, item.h];
     }
-    for (const pinned of activePinned) {
+    for (const pinned of enabledPinned) {
       void [pinned.id, pinned.edge, pinned.size, pinned.header, pinned.tabs.length];
     }
     if (gaps) {
       void tick().then(() => {
-        pager.resize();
         gaps?.observeNodes();
         gaps?.schedule();
       });
+    }
+  });
+
+  // Width can change when a persistent dock or the window resizes.
+  $effect(() => {
+    if (pageHostWidth > 0) {
+      untrack(() => pager.resize());
     }
   });
 
@@ -207,47 +221,68 @@
     ></div>
   {/if}
   <div class="dashboard-workspace flex h-full w-full min-h-0 min-w-0 flex-col">
-    {#if pinnedTop}
-      <PinnedIslands
-        island={pinnedTop}
-        activePageId={page.id}
-      />
-    {/if}
-    <div class="flex min-h-0 min-w-0 flex-1">
-      {#if pinnedLeft}
-        <PinnedIslands
-          island={pinnedLeft}
-          activePageId={page.id}
-        />
-      {/if}
+    <IslandDocks
+      islands={persistentPinned}
+      activePageId={page.id}
+    >
       <div
         class="dashboard-applet relative min-h-0 min-w-0 flex-1"
         bind:this={pageHost}
+        bind:clientWidth={pageHostWidth}
       >
-        <div class="dashboard-pages">
+        <div
+          class="dashboard-pages"
+          style:clip-path={deckOverlayOffset === 0
+            ? `inset(${deckInsets.top}% ${deckInsets.right}% ${deckInsets.bottom}% ${deckInsets.left}%)`
+            : undefined}
+        >
           {#each pager.frames as frame (frame.id)}
             {@const framePage = settings.deck.pages.find((candidate) => candidate.id === frame.id)}
             {#if framePage}
               <div
                 class="dashboard-page-frame"
                 class:dashboard-page-inactive={!frame.active}
-                class:dashboard-page-inset={showDots && !framePage.applet}
                 data-visible-page={frame.active ? 'true' : undefined}
                 aria-hidden={!frame.active}
                 inert={!frame.active}
                 style:transform={pageOffset(frame.offset)}
                 use:pager.motion.register={frame.id}
               >
-                <AppletHost
-                  applet={appletFor(framePage)}
-                  page={framePage}
-                  visible={frame.active}
-                  pageRenderVisible={true}
-                />
+                <div
+                  class="dashboard-deck-region"
+                  class:dashboard-page-inset={showDots && !framePage.applet}
+                  style:top="{!framePage.applet ? deckInsets.top : 0}%"
+                  style:right="{!framePage.applet ? deckInsets.right : 0}%"
+                  style:bottom="{!framePage.applet ? deckInsets.bottom : 0}%"
+                  style:left="{!framePage.applet ? deckInsets.left : 0}%"
+                >
+                  <AppletHost
+                    applet={appletFor(framePage)}
+                    page={framePage}
+                    visible={frame.active}
+                    pageRenderVisible={frame.mediaVisible}
+                  />
+                </div>
               </div>
             {/if}
           {/each}
         </div>
+        {#if deckPinned.length}
+          <div
+            class="deck-pinned-overlay flex flex-col"
+            class:invisible={deckOverlayOffset === null}
+            aria-hidden={deckOverlayOffset === null}
+            inert={deckOverlayOffset === null}
+            style:transform={pageOffset(deckOverlayOffset ?? 0)}
+            use:pager.motion.register={DECK_PINNED_LAYER}
+          >
+            <IslandDocks
+              islands={deckPinned}
+              activePageId={page.id}
+              visible={deckOverlayOffset !== null}
+            />
+          </div>
+        {/if}
         {#if showDots}
           <PageDots
             pages={carouselPages}
@@ -256,19 +291,7 @@
           />
         {/if}
       </div>
-      {#if pinnedRight}
-        <PinnedIslands
-          island={pinnedRight}
-          activePageId={page.id}
-        />
-      {/if}
-    </div>
-    {#if pinnedBottom}
-      <PinnedIslands
-        island={pinnedBottom}
-        activePageId={page.id}
-      />
-    {/if}
+    </IslandDocks>
   </div>
   {#if !pager.busy && gaps}
     {#each gaps.rects as gap, index (index)}
@@ -349,6 +372,18 @@
   }
 
   .dashboard-page-frame {
+    will-change: transform;
+  }
+
+  .dashboard-deck-region {
+    position: absolute;
+  }
+
+  .deck-pinned-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    pointer-events: none;
     will-change: transform;
   }
 

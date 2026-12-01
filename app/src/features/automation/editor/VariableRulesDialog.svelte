@@ -9,9 +9,11 @@
   import { Input } from '$lib/components/ui/input';
   import * as ToggleGroup from '$lib/components/ui/toggle-group';
   import { runtimeCommands } from '../../../app/runtime/commands';
+  import { controlStateId } from '../../../app/runtime/control-helpers';
   import { runtimeView } from '../../../app/runtime/state';
   import Choice from '../../plugins/ui/Choice.svelte';
   import { parseAppVariable } from '../../apps/keys';
+  import { controlById } from '../../settings/state.svelte';
   import { clonePlain } from '../plain-data';
   import { newId, type Predicate } from '../scenario';
   import { conditionIssue } from '../validate';
@@ -21,6 +23,7 @@
     type VariableRule,
   } from '../variable-formula';
   import {
+    findVariableRecord,
     parseVariableText,
     type VariableRecord,
     type VariableType,
@@ -28,7 +31,10 @@
   } from '../variables';
   import ConditionEditor from './ConditionEditor.svelte';
 
-  type Mode = 'static' | 'conditional';
+  type DraftRule = { id: string; when: Predicate; valueText: string };
+  type DraftState =
+    | { mode: 'static'; value: string }
+    | { mode: 'conditional'; rules: DraftRule[]; fallback: string };
 
   let {
     open = $bindable(false),
@@ -38,13 +44,10 @@
     record: VariableRecord | undefined;
   } = $props();
 
-  let mode = $state<Mode>('static');
-  let staticDraft = $state('');
-  let rules = $state<VariableRule[]>([]);
-  let fallbackDraft = $state('');
+  let draft = $state<DraftState>({ mode: 'static', value: '' });
   let saving = $state(false);
   let error = $state('');
-  let initializedId = '';
+  let sessionId = '';
 
   const BOOLEAN_OPTIONS = [
     { value: 'false', label: 'False' },
@@ -76,105 +79,126 @@
     };
   }
 
-  function defaultValueFor(type: VariableType): VariableValue {
-    return type === 'boolean' ? false : type === 'string' ? '' : 0;
+  function defaultTextFor(type: VariableType): string {
+    return type === 'boolean' ? 'false' : type === 'string' ? '' : '0';
   }
 
   $effect(() => {
     if (!open || !record) {
-      initializedId = '';
+      sessionId = '';
       return;
     }
-    if (initializedId === record.definition.id) {
+    if (sessionId === record.definition.id) {
       return;
     }
-    initializedId = record.definition.id;
+    sessionId = record.definition.id;
     error = '';
     const formula = record.definition.formula;
-    if (formula) {
-      mode = 'conditional';
-      rules = clonePlain(formula.rules);
-      fallbackDraft = String(formula.fallback);
-    } else {
-      mode = 'static';
-      rules = [];
-      fallbackDraft = String(record.value);
-    }
-    staticDraft = String(record.value);
+    draft = formula
+      ? {
+          mode: 'conditional',
+          rules: formula.rules.map((rule) => ({
+            id: rule.id,
+            when: clonePlain(rule.when),
+            valueText: String(rule.value),
+          })),
+          fallback: String(formula.fallback),
+        }
+      : { mode: 'static', value: String(record.value) };
   });
 
   function switchMode(next: string) {
-    if (next !== 'static' && next !== 'conditional') {
+    if (!record || (next !== 'static' && next !== 'conditional') || next === draft.mode) {
       return;
     }
-    mode = next;
     error = '';
-    if (next === 'conditional' && rules.length === 0 && record) {
-      rules = [
-        {
-          id: newId(),
-          when: defaultCondition(),
-          value: defaultValueFor(record.definition.type),
-        },
-      ];
+    if (next === 'static') {
+      draft = { mode: 'static', value: String(record.value) };
+      return;
     }
+    const existing = record.definition.formula;
+    const fallback = existing
+      ? String(existing.fallback)
+      : draft.mode === 'static'
+        ? draft.value
+        : String(record.value);
+    draft = {
+      mode: 'conditional',
+      rules: existing?.rules.length
+        ? existing.rules.map((rule) => ({
+            id: rule.id,
+            when: clonePlain(rule.when),
+            valueText: String(rule.value),
+          }))
+        : [
+            {
+              id: newId(),
+              when: defaultCondition(),
+              valueText: defaultTextFor(record.definition.type),
+            },
+          ],
+      fallback,
+    };
   }
 
   function addRule() {
-    if (!record) {
+    if (!record || draft.mode !== 'conditional') {
       return;
     }
-    rules = [
-      ...rules,
+    draft.rules = [
+      ...draft.rules,
       {
         id: newId(),
         when: defaultCondition(),
-        value: defaultValueFor(record.definition.type),
+        valueText: defaultTextFor(record.definition.type),
       },
     ];
   }
 
-  function updateRule(id: string, patch: Partial<VariableRule>) {
-    rules = rules.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry));
+  function updateRule(id: string, patch: Partial<DraftRule>) {
+    if (draft.mode !== 'conditional') {
+      return;
+    }
+    draft.rules = draft.rules.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry));
   }
 
   function removeRule(id: string) {
-    rules = rules.filter((entry) => entry.id !== id);
+    if (draft.mode !== 'conditional') {
+      return;
+    }
+    draft.rules = draft.rules.filter((entry) => entry.id !== id);
   }
 
-  function parseRuleText(type: VariableType, text: string): VariableValue {
-    return parseVariableText(type, text);
+  function buildFormula(type: VariableType, current: Extract<DraftState, { mode: 'conditional' }>) {
+    const parsedRules: VariableRule[] = current.rules.map((rule) => ({
+      id: rule.id,
+      when: clonePlain(rule.when),
+      value: parseVariableText(type, rule.valueText),
+    }));
+    const fallback: VariableValue = parseVariableText(type, current.fallback);
+    return { rules: parsedRules, fallback } satisfies VariableFormula;
   }
 
   const livePreview = $derived.by(() => {
-    if (!record || mode !== 'conditional') {
+    if (!record || draft.mode !== 'conditional') {
       return null;
     }
     try {
-      const fallback = parseRuleText(record.definition.type, fallbackDraft);
-      const formula: VariableFormula = { rules, fallback };
-      const records = $runtimeView.variables.records;
+      const formula = buildFormula(record.definition.type, draft);
+      const snapshot = $runtimeView.variables;
       const selfId = record.definition.id;
-      const lookup = (key: string) => {
-        const direct = records[key];
-        if (direct && direct.definition.id !== selfId) {
-          return direct;
-        }
-        const lowered = key.trim().toLocaleLowerCase();
-        return Object.values(records).find(
-          (entry) =>
-            entry.definition.id !== selfId &&
-            entry.definition.name.trim().toLocaleLowerCase() === lowered,
-        );
-      };
+      const lookup = (key: string) => findVariableRecord(snapshot.records, key, selfId);
       const value = evaluateVariableFormula(
         selfId,
         record.definition.type,
         formula,
         {
-          getVariable: (id) => (id === selfId ? undefined : records[id]?.value),
+          getVariable: (id) => (id === selfId ? undefined : snapshot.records[id]?.value),
           findVariable: (name) => lookup(name)?.value,
-          getState: () => undefined,
+          getState: (controlId) => {
+            const control = controlById(controlId);
+            return control ? controlStateId(control, snapshot) : undefined;
+          },
         },
         lookup,
         record.definition.options,
@@ -192,29 +216,29 @@
     error = '';
     const { id, type } = record.definition;
     try {
-      if (mode === 'static') {
-        const value = parseRuleText(type, staticDraft);
+      if (draft.mode === 'static') {
+        const value = parseVariableText(type, draft.value);
         saving = true;
         if (record.definition.formula) {
           await runtimeCommands.requestRuntime({
             type: 'setVariableFormula',
-            payload: { id, formula: null },
+            payload: { id, formula: null, value },
+          });
+        } else {
+          await runtimeCommands.requestRuntime({
+            type: 'setVariable',
+            payload: { id, value },
           });
         }
-        await runtimeCommands.requestRuntime({
-          type: 'setVariable',
-          payload: { id, value },
-        });
       } else {
-        for (const rule of rules) {
+        for (const rule of draft.rules) {
           const issue = conditionIssue(rule.when);
           if (issue) {
             error = issue;
             return;
           }
         }
-        const fallback = parseRuleText(type, fallbackDraft);
-        const formula: VariableFormula = { rules: clonePlain(rules), fallback };
+        const formula = buildFormula(type, draft);
         saving = true;
         await runtimeCommands.requestRuntime({
           type: 'setVariableFormula',
@@ -230,11 +254,28 @@
       saving = false;
     }
   }
+  function blurInputsOnBackdrop(event: PointerEvent) {
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target.closest('input, textarea, select, button, label, [role="combobox"], [role="option"]')
+    ) {
+      return;
+    }
+    if (
+      document.activeElement instanceof HTMLInputElement &&
+      event.currentTarget instanceof HTMLElement
+    ) {
+      // Focus the dialog surface itself so FocusScope does not snap focus back into the input.
+      event.currentTarget.focus({ preventScroll: true });
+    }
+  }
 </script>
 
 <Dialog.Root bind:open>
   <Dialog.Content
     aria-describedby={undefined}
+    onpointerdown={blurInputsOnBackdrop}
     class="flex max-h-[min(680px,calc(100dvh-48px))] w-[min(680px,calc(100vw-48px))] max-w-none flex-col gap-0 overflow-hidden rounded-xl p-0 data-closed:scale-100 transition-opacity motion-reduce:transition-none"
   >
     <Dialog.Header class="flex h-12 shrink-0 flex-row items-center gap-2.5 border-b px-5">
@@ -253,7 +294,10 @@
 
     {#if record}
       {@const type = record.definition.type}
-      <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+      <div
+        data-slot="dialog-body"
+        class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5"
+      >
         <div class="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-3">
           <span class="text-sm font-medium text-muted-foreground">Mode</span>
           <ToggleGroup.Root
@@ -261,7 +305,7 @@
             variant="outline"
             class="w-56"
             aria-label="Variable mode"
-            value={mode}
+            value={draft.mode}
             onValueChange={switchMode}
           >
             <ToggleGroup.Item
@@ -275,29 +319,33 @@
           </ToggleGroup.Root>
         </div>
 
-        {#if mode === 'static'}
+        {#if draft.mode === 'static'}
           <div class="grid grid-cols-[88px_minmax(0,1fr)] items-center gap-3">
             <span class="text-sm font-medium text-muted-foreground">Value</span>
             {#if type === 'boolean'}
               <Choice
                 aria-label="Variable value"
-                value={staticDraft === 'true' ? 'true' : 'false'}
+                value={draft.value === 'true' ? 'true' : 'false'}
                 options={BOOLEAN_OPTIONS}
-                onchange={(value) => (staticDraft = value)}
+                onchange={(value) => {
+                  draft = { mode: 'static', value };
+                }}
               />
             {:else}
               <Input
                 aria-label="Variable value"
                 type={type === 'string' ? 'text' : 'number'}
                 step={type === 'integer' ? '1' : 'any'}
-                value={staticDraft}
-                oninput={(event) => (staticDraft = event.currentTarget.value)}
+                value={draft.value}
+                oninput={(event) => {
+                  draft = { mode: 'static', value: event.currentTarget.value };
+                }}
               />
             {/if}
           </div>
         {:else}
           <div class="grid gap-3">
-            {#each rules as rule, index (rule.id)}
+            {#each draft.rules as rule, index (rule.id)}
               <div class="grid gap-3 rounded-xl border border-border/60 bg-card/60 p-3">
                 <div class="flex items-center justify-between gap-2">
                   <span
@@ -327,9 +375,9 @@
                   {#if type === 'boolean'}
                     <Choice
                       aria-label={`Rule ${index + 1} result`}
-                      value={String(rule.value)}
+                      value={rule.valueText === 'true' ? 'true' : 'false'}
                       options={BOOLEAN_OPTIONS}
-                      onchange={(value) => updateRule(rule.id, { value: value === 'true' })}
+                      onchange={(valueText) => updateRule(rule.id, { valueText })}
                     />
                   {:else}
                     <Input
@@ -337,19 +385,9 @@
                       type={type === 'string' ? 'text' : 'number'}
                       step={type === 'integer' ? '1' : 'any'}
                       placeholder={type === 'string' ? 'Text or {{variable}}' : '0'}
-                      value={String(rule.value)}
-                      oninput={(event) => {
-                        const raw = event.currentTarget.value;
-                        if (type === 'string') {
-                          updateRule(rule.id, { value: raw });
-                        } else {
-                          try {
-                            updateRule(rule.id, { value: parseRuleText(type, raw) });
-                          } catch {
-                            /* keep previous numeric value while typing */
-                          }
-                        }
-                      }}
+                      value={rule.valueText}
+                      oninput={(event) =>
+                        updateRule(rule.id, { valueText: event.currentTarget.value })}
                     />
                   {/if}
                 </div>
@@ -371,9 +409,13 @@
               {#if type === 'boolean'}
                 <Choice
                   aria-label="Fallback value"
-                  value={fallbackDraft === 'true' ? 'true' : 'false'}
+                  value={draft.fallback === 'true' ? 'true' : 'false'}
                   options={BOOLEAN_OPTIONS}
-                  onchange={(value) => (fallbackDraft = value)}
+                  onchange={(value) => {
+                    if (draft.mode === 'conditional') {
+                      draft.fallback = value;
+                    }
+                  }}
                 />
               {:else}
                 <Input
@@ -381,8 +423,12 @@
                   type={type === 'string' ? 'text' : 'number'}
                   step={type === 'integer' ? '1' : 'any'}
                   placeholder={type === 'string' ? 'Text or {{variable}}' : '0'}
-                  value={fallbackDraft}
-                  oninput={(event) => (fallbackDraft = event.currentTarget.value)}
+                  value={draft.fallback}
+                  oninput={(event) => {
+                    if (draft.mode === 'conditional') {
+                      draft.fallback = event.currentTarget.value;
+                    }
+                  }}
                 />
               {/if}
             </div>

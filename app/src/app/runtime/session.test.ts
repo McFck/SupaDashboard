@@ -405,10 +405,10 @@ describe('automation runtime', () => {
     expect(failures[0]).toMatchObject({ kind: 'cycle' });
   });
 
-  it('rejects page actions after owner disposal and goto for a missing page', async () => {
+  it('rejects goto for unavailable pages and page actions after owner disposal', async () => {
     const { corePlugin } = await import('../../plugins/core');
     install(corePlugin);
-    settings.deck.pages = [page('page-1')];
+    settings.deck.pages = [page('page-1'), { ...page('private-tab'), hidden: true, island: true }];
     settings.deck.activePage = 'page-1';
     runtime = new RuntimeSession();
     const context = {
@@ -418,9 +418,15 @@ describe('automation runtime', () => {
     const next = actions.get('page.next')!;
     const goTo = actions.get('page.goto')!;
     const islandTab = actions.get('island.tab')!;
-    await expect(
-      Promise.resolve().then(() => goTo.run({ page: 'missing' }, context)),
-    ).rejects.toThrow('Page is unavailable');
+    const suggestions = goTo.params?.[0]?.suggestions;
+    expect(typeof suggestions === 'function' && suggestions().map((entry) => entry.value)).toEqual([
+      'page-1',
+    ]);
+    for (const id of ['missing', 'private-tab']) {
+      await expect(Promise.resolve().then(() => goTo.run({ page: id }, context))).rejects.toThrow(
+        'Page is unavailable',
+      );
+    }
     await expect(
       Promise.resolve().then(() => islandTab.run({ island: 'missing', tab: 'next' }, context)),
     ).rejects.toThrow('Island tab is unavailable');

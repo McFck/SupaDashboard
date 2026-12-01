@@ -1,5 +1,7 @@
 <script lang="ts">
+  import Pin from '@lucide/svelte/icons/pin';
   import { Button } from '$lib/components/ui/button';
+  import { Hint } from '$lib/components/ui/tooltip';
   import type { Trigger } from '../../automation/scenario';
   import { settings } from '../../settings/state.svelte';
   import ContextMenu from '../../../panel/ui/ContextMenu.svelte';
@@ -8,8 +10,12 @@
   import { toast } from 'svelte-sonner';
   import { confirm } from '$lib/components/ui/confirmation/confirm.svelte';
   import AppletLayoutEditor from './AppletLayoutEditor.svelte';
-  import PinnedIslands from '../../islands/ui/PinnedIslands.svelte';
+  import IslandPageNav from '../../islands/editor/IslandPageNav.svelte';
+  import IslandTabsDialog from '../../islands/editor/IslandTabsDialog.svelte';
+  import IslandDocks from '../../islands/ui/IslandDocks.svelte';
   import { MAX_PAGES } from '../pages';
+  import type { LayoutTarget } from '../applet-layouts';
+  import type { Selection } from '../grid';
   import * as pageCommands from '../page-commands';
   import ScenarioEditor from '../../automation/editor/ScenarioEditor.svelte';
   import Inspector from './Inspector.svelte';
@@ -18,6 +24,7 @@
   import InspectorPane from './InspectorPane.svelte';
   import MoveWidgetDialog from './MoveWidgetDialog.svelte';
   import { LayoutEditorState } from './editor-state.svelte';
+  import { IslandLayoutNavigation } from './island-navigation.svelte';
   import { frame } from '../../../panel/ui/preferences.svelte';
   import { runtimeCommands } from '../../../app/runtime/commands';
 
@@ -34,6 +41,8 @@
   let layout = $state<HTMLElement>();
   let layoutWidth = $state(0);
   let wasInactive = $state(false);
+  let pinnedPanel = $state<{ focused: { id: string; seq: number } | null } | null>(null);
+  let pinFocusSeq = 0;
 
   const editor = new LayoutEditorState({
     pagesChanged(ids) {
@@ -43,8 +52,13 @@
     leave() {
       menu.closeCurrentMenu();
       scenarioOpen = false;
+      pinnedPanel = null;
       move.closeMoveDialog();
     },
+  });
+  const islands = new IslandLayoutNavigation(editor, {
+    active: () => active,
+    focusPin: focusPinnedIsland,
   });
   const move = new WidgetMove(editor);
   const menu = new LayoutMenu(editor, runtimeCommands, {
@@ -54,19 +68,18 @@
   const inspectorWidth = $derived(
     Math.max(0, Math.min(frame.inspectorWidth, layoutWidth - CANVAS_MIN_WIDTH)),
   );
+  const deckPages = $derived(settings.deck.pages.filter((page) => !page.island));
   const previewPinned = $derived(
-    (settings.deck.pinnedIslands ?? []).filter(
-      (island) =>
-        island.enabled &&
-        island.tabs.length > 0 &&
-        (!editor.page.applet || island.showOnApplets) &&
-        !island.tabs.every((tab) => tab.pageId === editor.page.id),
-    ),
+    islands.target || editor.page.island
+      ? []
+      : (settings.deck.pinnedIslands ?? []).filter(
+          (island) =>
+            island.enabled &&
+            island.tabs.length > 0 &&
+            (!editor.page.applet || island.showOnApplets) &&
+            !island.tabs.every((tab) => tab.pageId === editor.page.id),
+        ),
   );
-  const previewTop = $derived(previewPinned.find((island) => island.edge === 'top'));
-  const previewBottom = $derived(previewPinned.find((island) => island.edge === 'bottom'));
-  const previewLeft = $derived(previewPinned.find((island) => island.edge === 'left'));
-  const previewRight = $derived(previewPinned.find((island) => island.edge === 'right'));
 
   $effect(() => {
     if (!active) {
@@ -107,11 +120,34 @@
     }
     menu.closeCurrentMenu();
     scenarioOpen = false;
+    islands.closeTabs();
     move.closeMoveDialog();
   });
 
   function openDeckSettings() {
+    pinnedPanel = null;
     editor.select(null);
+  }
+
+  function focusPinnedIsland(id: string) {
+    editor.select(null);
+    pinnedPanel = { focused: { id, seq: ++pinFocusSeq } };
+  }
+
+  function selectLayout(selection: Selection, target?: LayoutTarget) {
+    if (selection) {
+      pinnedPanel = null;
+    }
+    editor.select(selection, target);
+  }
+
+  function togglePinnedSettings() {
+    if (pinnedPanel) {
+      openDeckSettings();
+    } else {
+      editor.select(null);
+      pinnedPanel = { focused: null };
+    }
   }
 
   function openScenario(controlId: string, itemId: string, trigger: Trigger = 'press') {
@@ -120,7 +156,7 @@
   }
 
   function duplicatePage(pageId: string) {
-    if (settings.deck.pages.length >= MAX_PAGES) {
+    if (deckPages.length >= MAX_PAGES) {
       return;
     }
     const copyId = pageCommands.duplicatePage(pageId);
@@ -167,7 +203,7 @@
     const focusedTab =
       document.activeElement instanceof HTMLElement &&
       document.activeElement.matches('[data-page-tab][aria-selected="true"]');
-    if (focusedTab && settings.deck.pages.length > 1) {
+    if (focusedTab && deckPages.length > 1) {
       event.preventDefault();
       void deletePage(editor.pageId);
     }
@@ -191,35 +227,84 @@
       openDeckSettings();
     }
   }
+
+  function editIslandOnDoubleClick(event: MouseEvent) {
+    const hit =
+      event.target instanceof Element && event.target.closest<HTMLElement>('[data-edit-island]');
+    if (hit && hit.dataset.editIsland) {
+      islands.editLayout({ kind: 'control', id: hit.dataset.editIsland });
+    }
+  }
 </script>
 
 <svelte:window onkeydown={deleteKeydown} />
 
+{#snippet editorApplet()}
+  {#key `${editor.page.id}:${editor.applet.id}`}
+    <AppletLayoutEditor
+      applet={editor.applet}
+      page={editor.page}
+      bind:previewViewId={editor.viewId}
+      selected={editor.selection}
+      onselect={selectLayout}
+      oncontext={(target, x, y, slot) => menu.openMenu(target, x, y, slot)}
+    />
+  {/key}
+{/snippet}
+
 <div class="flex h-full min-h-0 min-w-0 flex-col overflow-visible">
   <header
     style:padding-right="{inspectorWidth + 16}px"
-    class="flex h-12 min-h-12 shrink-0 items-center gap-2 bg-background px-4"
+    class="flex h-12 min-h-12 shrink-0 items-center gap-3 bg-background px-4"
   >
-    <PageTabs
-      pages={settings.deck.pages}
-      bind:selectedPageId={editor.pageId}
-      {active}
-      onadd={() => editor.showPage(pageCommands.addPage(editor.page.id))}
-      onreorder={pageCommands.reorderPage}
-      onrename={pageCommands.renamePage}
-      onduplicate={duplicatePage}
-      ondelete={deletePage}
-    />
-    <HistoryControls />
-    {#if editor.applet.plugin}
-      {@const pluginId = editor.applet.plugin}
-      <Button
-        variant="ghost"
-        size="sm"
-        class="ml-auto"
-        onclick={() => onopenplugin(pluginId)}>Settings</Button
-      >
+    {#if islands.target}
+      <IslandPageNav
+        islandName={islands.target.name}
+        tabs={islands.target.tabs}
+        selectedPageId={editor.pageId}
+        onback={islands.back}
+        onselect={(pageId) => editor.showPage(pageId)}
+        onaddtab={islands.addTab}
+      />
+    {:else}
+      <PageTabs
+        pages={deckPages}
+        bind:selectedPageId={editor.pageId}
+        {active}
+        onadd={() => editor.showPage(pageCommands.addPage(editor.page.id))}
+        onreorder={pageCommands.reorderPage}
+        onrename={pageCommands.renamePage}
+        onduplicate={duplicatePage}
+        ondelete={deletePage}
+      />
     {/if}
+    <div class="flex shrink-0 items-center gap-2.5">
+      {#if !islands.target}
+        <Hint
+          text="Pinned islands"
+          side="bottom"
+        >
+          {#snippet children(props)}
+            <Button
+              {...props}
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Pinned islands"
+              aria-pressed={pinnedPanel !== null}
+              class="aria-pressed:bg-muted aria-pressed:text-foreground"
+              onclick={togglePinnedSettings}
+            >
+              <Pin />
+            </Button>
+          {/snippet}
+        </Hint>
+        <span
+          aria-hidden="true"
+          class="h-4 w-px bg-border"
+        ></span>
+      {/if}
+      <HistoryControls />
+    </div>
   </header>
   <div
     bind:this={layout}
@@ -231,6 +316,7 @@
       <div
         role="presentation"
         onclick={openDeckOnEmptyClick}
+        ondblclick={editIslandOnDoubleClick}
         class="relative grid min-h-0 min-w-0 flex-1 place-items-center overflow-hidden"
       >
         <div
@@ -241,48 +327,15 @@
           class="relative flex h-full min-h-0 w-full min-w-0 flex-col p-6"
           class:canvas-enter={active && wasInactive}
         >
-          {#if previewTop}
-            <PinnedIslands
-              island={previewTop}
-              activePageId={editor.page.id}
-              editorPreview={true}
-            />
-          {/if}
-          <div class="flex min-h-0 min-w-0 flex-1">
-            {#if previewLeft}
-              <PinnedIslands
-                island={previewLeft}
-                activePageId={editor.page.id}
-                editorPreview={true}
-              />
-            {/if}
+          <IslandDocks
+            islands={previewPinned}
+            activePageId={editor.page.id}
+            editor={{ selectedId: pinnedPanel?.focused?.id, select: focusPinnedIsland }}
+          >
             <div class="relative grid min-h-0 min-w-0 flex-1 place-items-center">
-              {#key `${editor.page.id}:${editor.applet.id}`}
-                <AppletLayoutEditor
-                  applet={editor.applet}
-                  page={editor.page}
-                  bind:previewViewId={editor.viewId}
-                  selected={editor.selection}
-                  onselect={(next, target) => editor.select(next, target)}
-                  oncontext={(target, x, y, slot) => menu.openMenu(target, x, y, slot)}
-                />
-              {/key}
+              {@render editorApplet()}
             </div>
-            {#if previewRight}
-              <PinnedIslands
-                island={previewRight}
-                activePageId={editor.page.id}
-                editorPreview={true}
-              />
-            {/if}
-          </div>
-          {#if previewBottom}
-            <PinnedIslands
-              island={previewBottom}
-              activePageId={editor.page.id}
-              editorPreview={true}
-            />
-          {/if}
+          </IslandDocks>
         </div>
       </div>
     </div>
@@ -295,15 +348,38 @@
           page={editor.page}
           selection={editor.selection}
           layoutTarget={editor.target}
-          onselect={(next, target) => editor.select(next, target)}
+          focusedPinned={pinnedPanel?.focused ?? null}
+          pinnedOpen={pinnedPanel !== null && !islands.target && !editor.page.island}
+          onclosePinned={openDeckSettings}
+          islandSource={islands.source}
+          onselect={selectLayout}
           oneditScenario={openScenario}
-          oneditPage={(pageId) => editor.showPage(pageId)}
+          onopenIslandTabs={islands.openTabs}
+          oneditIslandLayout={islands.editLayout}
+          {onopenplugin}
         />
       {/key}
     </InspectorPane>
   </div>
 </div>
-<!-- Stays mounted after closing so the dialog's exit animation can play; a new request remounts it fresh. -->
+{#if islands.tabsDialog && islands.tabsTarget}
+  <IslandTabsDialog
+    bind:open={
+      () => islands.tabsDialog !== null,
+      (next) => {
+        if (!next) {
+          islands.closeTabs();
+        }
+      }
+    }
+    title={islands.tabsTarget.name}
+    tabs={islands.tabsTarget.tabs}
+    initialTabId={islands.tabsDialog.initialTabId}
+    defaultGrid={islands.tabsTarget.defaultGrid}
+    onsave={islands.saveTabs}
+    oneditpage={islands.openDialogPage}
+  />
+{/if}
 {#if scenarioRequest}
   {#key scenarioRequest}
     <ScenarioEditor
