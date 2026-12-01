@@ -1,5 +1,6 @@
 // Runtime split-screen coordinator for the owner session: tracks the active split, syncs the `display.split`
 // variable, switches/restores an optional compact page, and drives the native DisplayController.
+import { writable } from 'svelte/store';
 import type { EventAncestry } from '../plugins/contracts';
 import type { VariableStore } from '../automation/variables';
 import { appRequest, type AppRequest } from '../apps/keys';
@@ -57,6 +58,47 @@ function parseCompanion(args: Record<string, unknown>): SplitCompanion | undefin
 
 const sameCompanion = (a: SplitCompanion | undefined, b: SplitCompanion | undefined) =>
   (!a && !b) || (!!a && !!b && a.app === b.app && a.windows === b.windows && a.title === b.title);
+
+/** True while the dashboard window is resizing/reflowing for a split transition so intermediate frames stay hidden. */
+export const splitReflowHidden = writable(false);
+
+const REFLOW_FADEOUT_MS = 70;
+
+function reducedMotion() {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function waitFrame() {
+  return new Promise<void>((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => resolve());
+    } else {
+      resolve();
+    }
+  });
+}
+
+async function withReflowVeil<T>(enabled: boolean, work: () => Promise<T>): Promise<T> {
+  if (!enabled || typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') {
+    return work();
+  }
+  splitReflowHidden.set(true);
+  if (!reducedMotion()) {
+    await new Promise<void>((resolve) => setTimeout(resolve, REFLOW_FADEOUT_MS));
+  }
+  try {
+    return await work();
+  } finally {
+    // Let ResizeObservers (deck grid, islands, diagonal faces) settle in the new viewport before revealing.
+    await waitFrame();
+    await waitFrame();
+    splitReflowHidden.set(false);
+  }
+}
 
 export class SplitController {
   private spec: SplitSpec | null = null;
@@ -118,23 +160,29 @@ export class SplitController {
     const wasSplit = this.spec !== null;
     const prevSpec = this.spec;
     const prevCompanion = this.companion;
-    const applied = await this.host.applyDisplay(next);
-    // Outside Tauri `applyDisplay` returns `undefined`; an explicit `null` means native placement failed.
-    if (applied === null) {
-      throw new Error('Could not split dashboard');
-    }
-    const active: ActiveSplit = applied ?? { ...next, monitor: null };
     const beforePage = this.host.pages.activePage;
     const prevReturnPage = this.returnPage;
-    this.spec = next;
-    this.monitor = active.monitor;
-    if (page) {
-      if (!wasSplit) {
-        this.returnPage = beforePage;
+    const needsReflow = !sameSplit(prevSpec, next) || (!!page && page !== beforePage);
+
+    const active = await withReflowVeil(needsReflow, async () => {
+      const applied = await this.host.applyDisplay(next);
+      // Outside Tauri `applyDisplay` returns `undefined`; an explicit `null` means native placement failed.
+      if (applied === null) {
+        throw new Error('Could not split dashboard');
       }
-      this.host.pages.change(page, 'action', ancestry, { pushHistory: false });
-    }
-    this.syncVariable(true);
+      const resolved: ActiveSplit = applied ?? { ...next, monitor: null };
+      this.spec = next;
+      this.monitor = resolved.monitor;
+      if (page) {
+        if (!wasSplit) {
+          this.returnPage = beforePage;
+        }
+        this.host.pages.change(page, 'action', ancestry, { pushHistory: false });
+      }
+      this.syncVariable(true);
+      return resolved;
+    });
+
     if (!companion) {
       this.companion = sameSplit(prevSpec, next) ? prevCompanion : undefined;
       return;
@@ -156,16 +204,18 @@ export class SplitController {
       this.companion = companion;
     } catch (error) {
       if (!wasSplit) {
-        await this.host.releaseSplitTopmost().catch(() => undefined);
-        await this.host.applyDisplay(null).catch(() => undefined);
-        this.spec = null;
-        this.monitor = null;
-        this.companion = undefined;
-        this.returnPage = prevReturnPage;
-        if (page && this.validPage(beforePage)) {
-          this.host.pages.change(beforePage, 'action', ancestry, { pushHistory: false });
-        }
-        this.syncVariable(false);
+        await withReflowVeil(true, async () => {
+          await this.host.releaseSplitTopmost().catch(() => undefined);
+          await this.host.applyDisplay(null).catch(() => undefined);
+          this.spec = null;
+          this.monitor = null;
+          this.companion = undefined;
+          this.returnPage = prevReturnPage;
+          if (page && this.validPage(beforePage)) {
+            this.host.pages.change(beforePage, 'action', ancestry, { pushHistory: false });
+          }
+          this.syncVariable(false);
+        });
       } else {
         this.companion = sameSplit(prevSpec, next) ? prevCompanion : undefined;
       }
@@ -175,16 +225,18 @@ export class SplitController {
 
   private async exit(ancestry?: EventAncestry) {
     const restorePage = this.validPage(this.returnPage);
-    await this.host.releaseSplitTopmost().catch(() => undefined);
-    await this.host.applyDisplay(null);
-    this.spec = null;
-    this.monitor = null;
-    this.companion = undefined;
-    this.returnPage = undefined;
-    if (restorePage) {
-      this.host.pages.change(restorePage, 'action', ancestry, { pushHistory: false });
-    }
-    this.syncVariable(false);
+    await withReflowVeil(this.spec !== null || !!restorePage, async () => {
+      await this.host.releaseSplitTopmost().catch(() => undefined);
+      await this.host.applyDisplay(null);
+      this.spec = null;
+      this.monitor = null;
+      this.companion = undefined;
+      this.returnPage = undefined;
+      if (restorePage) {
+        this.host.pages.change(restorePage, 'action', ancestry, { pushHistory: false });
+      }
+      this.syncVariable(false);
+    });
   }
 
   private validPage(id: string | undefined) {

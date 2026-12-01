@@ -18,6 +18,7 @@
   import PageDots from './PageDots.svelte';
   import ResizeGrips from './ResizeGrips.svelte';
   import IslandDocks from '../islands/ui/IslandDocks.svelte';
+  import { splitReflowHidden } from '../display/split-controller';
   import { pinnedDockPercent } from '../islands/layout';
   import { readIslandOptions, resolveActiveTab } from '../islands/model';
 
@@ -222,7 +223,10 @@
       style:opacity={Number.isFinite(bg.opacity) ? Math.max(0, Math.min(1, bg.opacity)) : 0}
     ></div>
   {/if}
-  <div class="dashboard-workspace flex h-full w-full min-h-0 min-w-0 flex-col">
+  <div
+    class="dashboard-workspace flex h-full w-full min-h-0 min-w-0 flex-col"
+    class:dashboard-reflow-hidden={$splitReflowHidden}
+  >
     <IslandDocks
       islands={persistentPinned}
       activePageId={page.id}
@@ -354,6 +358,14 @@
     position: absolute;
     z-index: 10;
     inset: 0;
+    opacity: 1;
+    transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .dashboard-reflow-hidden {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 70ms ease-out;
   }
 
   .dashboard-applet {
@@ -418,6 +430,8 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .dashboard-workspace,
+    .dashboard-reflow-hidden,
     .resize-cues,
     .dashboard-shell[data-hovered='true'] .resize-cues {
       transition-duration: 0ms;

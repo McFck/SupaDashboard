@@ -40,12 +40,16 @@
     },
   });
 
+  let previousActiveId: string | undefined;
   $effect(() => {
-    void [activeId, tabs.length, bodyWidth, $runtimeView.variables.revision];
+    const currentActive = activeId;
+    void [tabs.length, bodyWidth, $runtimeView.variables.revision];
+    const tabChanged = previousActiveId !== undefined && previousActiveId !== currentActive;
+    previousActiveId = currentActive;
     let cancelled = false;
     void tick().then(() => {
       if (!cancelled) {
-        strip.measure();
+        strip.measure(tabChanged);
       }
     });
     return () => {
@@ -99,6 +103,7 @@
         <span
           aria-hidden="true"
           class="island-pill-indicator"
+          class:island-pill-animated={strip.animate}
           style:width="{strip.indicator.w}px"
           style:transform="translate3d({strip.indicator.x}px, 0, 0)"
         ></span>
@@ -207,13 +212,16 @@
     background: var(--card, #24201c);
     border: 1px solid var(--input, rgb(255 236 220 / 11%));
     pointer-events: none;
+  }
+
+  .island-pill-animated {
     transition:
       transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
       width 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .island-pill-indicator {
+    .island-pill-animated {
       transition: none;
     }
   }

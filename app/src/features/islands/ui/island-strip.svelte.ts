@@ -32,6 +32,7 @@ function tabIdFromTarget(target: EventTarget | null): string | null {
 
 export class IslandTabStrip {
   indicator = $state<{ x: number; w: number } | null>(null);
+  animate = $state(false);
   private listEl: HTMLElement | undefined;
   private resizeObserver: ResizeObserver | undefined;
   private gesture: StripGesture = { kind: 'idle' };
@@ -44,10 +45,10 @@ export class IslandTabStrip {
   attachList = (node: HTMLElement) => {
     this.detachList();
     this.listEl = node;
-    const observer = new ResizeObserver(() => this.measure());
+    const observer = new ResizeObserver(() => this.measure(false));
     observer.observe(node);
     this.resizeObserver = observer;
-    this.measure();
+    this.measure(false);
     return {
       destroy: () => {
         if (this.listEl === node) {
@@ -57,14 +58,16 @@ export class IslandTabStrip {
     };
   };
 
-  measure() {
+  measure(animate = false) {
     const list = this.listEl;
     // ResizeObserver can still run while a dock is animating out and its reactive state is paused.
     const button = list?.querySelector<HTMLElement>('[data-island-tab][aria-selected="true"]');
     if (!list || !button) {
+      this.animate = false;
       this.indicator = null;
       return;
     }
+    this.animate = animate;
     this.indicator = { x: button.offsetLeft, w: button.offsetWidth };
     this.scrollIntoView(list, button);
   }

@@ -88,19 +88,25 @@
     width: deck.cols * deck.size + (deck.cols + 1) * deck.gap,
     height: deck.rows * deck.size + (deck.rows + 1) * deck.gap,
   });
+  const liveFit = $derived(
+    availableWidth != null && availableHeight != null
+      ? fitDeck(deck, availableWidth, availableHeight)
+      : null,
+  );
   let lastFit = $state<FittedDeck | null>(null);
   $effect(() => {
     if (availableWidth == null || availableHeight == null) {
       lastFit = null;
       return;
     }
-    const fit = fitDeck(deck, availableWidth, availableHeight);
-    if (fit && !sameFit(fit, lastFit)) {
-      lastFit = fit;
+    if (liveFit && !sameFit(liveFit, lastFit)) {
+      lastFit = liveFit;
     }
   });
   const metrics = $derived(
-    availableWidth == null || availableHeight == null ? intrinsic : (lastFit ?? intrinsic),
+    availableWidth == null || availableHeight == null
+      ? intrinsic
+      : (liveFit ?? lastFit ?? intrinsic),
   );
   const box = $derived(resolveGridBox(deck, metrics, fill, availableWidth, availableHeight));
   const pitch = $derived(metrics.cell + metrics.gap);
