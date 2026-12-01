@@ -55,7 +55,9 @@ const pageParam: Param = {
   default: '',
   suggestions: () => [
     { value: '', label: 'Keep current page' },
-    ...settings.deck.pages.map((page) => ({ value: page.id, label: page.name })),
+    ...settings.deck.pages
+      .filter((page) => !page.island)
+      .map((page) => ({ value: page.id, label: page.name })),
   ],
   visible: (args) => args.mode !== 'exit',
 };

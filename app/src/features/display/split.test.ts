@@ -185,6 +185,22 @@ describe('SplitController', () => {
     expect(pages.activePage).toBe('compact');
     expect(controller.active()).toBeNull();
   });
+
+  it('ignores island mini-pages and leaves state clean when native split placement fails', async () => {
+    const { deck, pages, variables, applyDisplay, controller } = fixture();
+    deck.pages.push({ ...page('island-tab'), island: true });
+    await controller.run({ mode: 'enter', side: 'right', size: '40', page: 'island-tab' });
+    expect(pages.activePage).toBe('home');
+    await controller.run({ mode: 'exit' });
+
+    applyDisplay.mockResolvedValueOnce(null);
+    await expect(
+      controller.run({ mode: 'enter', side: 'right', size: '40', page: 'compact' }),
+    ).rejects.toThrow('Could not split dashboard');
+    expect(controller.active()).toBeNull();
+    expect(variables.getValue('display.split')).toBe(false);
+    expect(pages.activePage).toBe('home');
+  });
 });
 
 describe('DisplayController split transitions', () => {

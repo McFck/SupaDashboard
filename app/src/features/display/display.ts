@@ -249,7 +249,11 @@ export class DisplayController {
       request.fullscreen === last.fullscreen &&
       sameSplit(request.split, last.split)
     ) {
-      await this.window.setTopmost(topmost);
+      if (this.fullscreen.active) {
+        await this.fullscreen.setTopmost(topmost);
+      } else {
+        await this.window.setTopmost(topmost);
+      }
       return true;
     }
     if (!target) {

@@ -22,6 +22,7 @@ export class SplitController {
   private spec: SplitSpec | null = null;
   private monitor: string | null = null;
   private returnPage: string | undefined;
+  private chain: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly host: SplitHost) {}
 
@@ -30,13 +31,19 @@ export class SplitController {
       return null;
     }
     const live = this.host.readDisplaySplit();
-    if (live) {
+    if (live !== undefined) {
       return live;
     }
     return { ...this.spec, monitor: this.monitor };
   }
 
-  async run(args: Record<string, unknown>, ancestry?: EventAncestry) {
+  run(args: Record<string, unknown>, ancestry?: EventAncestry): Promise<void> {
+    const next = this.chain.then(() => this.execute(args, ancestry));
+    this.chain = next.catch(() => undefined);
+    return next;
+  }
+
+  private async execute(args: Record<string, unknown>, ancestry?: EventAncestry) {
     if (!this.host.isOwner()) {
       throw new Error('Display split runtime is unavailable');
     }
@@ -45,30 +52,39 @@ export class SplitController {
       action.mode === 'exit' ? null : nextSplitState(this.spec, action.mode, action.spec);
     const wasSplit = this.spec !== null;
     const requestedPage = action.mode === 'exit' ? undefined : action.page;
-    const pages = this.host.getPages();
     const validPage =
-      requestedPage && pages.some((page) => page.id === requestedPage) ? requestedPage : undefined;
+      requestedPage &&
+      this.host.getPages().some((page) => !page.island && page.id === requestedPage)
+        ? requestedPage
+        : undefined;
 
     if (next) {
+      const applied = await this.host.applyDisplay(next);
+      // Outside Tauri `applyDisplay` returns `undefined`; an explicit `null` means native placement failed.
+      if (applied === null) {
+        throw new Error('Could not split dashboard');
+      }
+      this.spec = next;
+      this.monitor = applied ? applied.monitor : null;
       if (validPage) {
         if (!wasSplit) {
           this.returnPage = this.host.pages.activePage;
         }
         this.host.pages.change(validPage, 'action', ancestry, { pushHistory: false });
       }
-      this.spec = next;
-      const applied = await this.host.applyDisplay(next);
-      this.monitor = applied ? applied.monitor : null;
       this.syncVariable(true);
       return;
     }
 
     const restorePage = this.returnPage;
+    await this.host.applyDisplay(null);
     this.spec = null;
     this.monitor = null;
     this.returnPage = undefined;
-    await this.host.applyDisplay(null);
-    if (restorePage && pages.some((page) => page.id === restorePage)) {
+    if (
+      restorePage &&
+      this.host.getPages().some((page) => !page.island && page.id === restorePage)
+    ) {
       this.host.pages.change(restorePage, 'action', ancestry, { pushHistory: false });
     }
     this.syncVariable(false);

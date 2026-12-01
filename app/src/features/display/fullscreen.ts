@@ -74,6 +74,11 @@ export class Fullscreen {
     });
   }
 
+  async setTopmost(topmost: boolean) {
+    this.topmost = topmost;
+    await this.win.setTopmost(topmost);
+  }
+
   /** Moves the fullscreen or split window to another monitor or split rect; false when unusable. */
   async moveTo(target: MonitorGeometry, split: SplitSpec | null = null, topmost = this.topmost) {
     const desired = targetRect(target, split);
