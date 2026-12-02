@@ -102,11 +102,11 @@ struct Display {
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct DisplayBounds {
-    left: i32,
-    top: i32,
-    width: u32,
-    height: u32,
+pub struct DisplayBounds {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
 }
 
 pub(super) fn display_id(value: &str) -> bool {

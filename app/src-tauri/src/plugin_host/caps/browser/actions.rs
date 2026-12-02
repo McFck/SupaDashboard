@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::wire::{Failure, State, display_id};
+use super::wire::{DisplayBounds, Failure, State, display_id, hex};
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -139,6 +139,15 @@ pub enum Action {
         url: String,
         destination: Destination,
     },
+    CheckTabSplit {},
+    SplitTab {
+        session: String,
+        url: String,
+        bounds: DisplayBounds,
+    },
+    RestoreSplitTab {
+        session: String,
+    },
     Page {
         input: PageInput,
     },
@@ -189,7 +198,22 @@ impl Action {
                 Err("Invalid display")
             }
             Self::Pointer { input, .. } => input.validate(),
-            Self::Open { url, .. } if !web_url(url, 2048) => Err("Enter a valid HTTP or HTTPS URL"),
+            Self::Open { url, .. } | Self::SplitTab { url, .. } if !web_url(url, 2048) => {
+                Err("Enter a valid HTTP or HTTPS URL")
+            }
+            Self::SplitTab { session, .. } | Self::RestoreSplitTab { session }
+                if !hex(session, 32) =>
+            {
+                Err("Invalid browser split session")
+            }
+            Self::SplitTab { bounds, .. }
+                if bounds.left.unsigned_abs() > 131_072
+                    || bounds.top.unsigned_abs() > 131_072
+                    || !(1..=131_072).contains(&bounds.width)
+                    || !(1..=131_072).contains(&bounds.height) =>
+            {
+                Err("Invalid browser window bounds")
+            }
             Self::Media {
                 input: MediaInput::Seek { seconds },
             } if !(-600..=600).contains(seconds) => Err("Invalid media request"),
@@ -240,6 +264,9 @@ impl Action {
             Self::Group { .. } => "Could not change tab group",
             Self::MoveTabToDisplay { .. } => "Could not move tab to display",
             Self::Open { .. } => "Could not open website",
+            Self::CheckTabSplit {} => "Reload WebCompanion in your browser",
+            Self::SplitTab { .. } => "Could not split browser tab",
+            Self::RestoreSplitTab { .. } => "Could not restore browser tab",
             Self::Page { .. } => "Could not control this page",
             Self::Media { .. } => "Could not control browser media",
             Self::Suspend { .. } => "Could not change browser media suspension",
@@ -306,6 +333,10 @@ mod tests {
             json!({"kind": "move_tab", "tab": 1, "anchor": 1, "side": "after"}),
             json!({"kind": "move_tab", "tab": 1, "anchor": 2, "side": "between"}),
             json!({"kind": "open", "url": "https://example.org", "destination": "popup"}),
+            json!({"kind": "check_tab_split", "url": "https://example.org"}),
+            json!({"kind": "restore_split_tab", "session": "another-session"}),
+            json!({"kind": "split_tab", "session": "12345678123412341234123456789abc", "url": "file:///C:/Windows", "bounds": {"left": 0, "top": 0, "width": 100, "height": 100}}),
+            json!({"kind": "split_tab", "session": "12345678123412341234123456789abc", "url": "https://example.org", "bounds": {"left": 0, "top": 0, "width": 0, "height": 100}}),
             json!({"kind": "page", "input": {"kind": "top", "extra": 0}}),
             json!({"kind": "media", "input": {"kind": "speed", "rate": 0}}),
             json!({"kind": "media", "input": {"kind": "seek", "seconds": -601}}),

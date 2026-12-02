@@ -116,6 +116,17 @@ describe('split geometry and request validation', () => {
 
 describe('SplitController', () => {
   function fixture() {
+    const position = { x: 0, y: 0 };
+    const size = { width: 1920, height: 1080 };
+    native.screens = [
+      {
+        name: '\\\\?\\display#edge',
+        position,
+        size,
+        scaleFactor: 1,
+        workArea: { position, size },
+      },
+    ];
     const deck = { pages: [page('home'), page('compact')], activePage: 'home' };
     const variables = new VariableStore();
     variables.define(
@@ -204,6 +215,55 @@ describe('SplitController', () => {
     await Promise.all([snap, exit]);
 
     expect(topmost).toBe(false);
+  });
+
+  it('lets the dashboard leave split mode when its browser companion is offline', async () => {
+    const { controller, pages, variables } = fixture();
+    let detached = false;
+    const target = {
+      id: 'tab',
+      prepare: vi.fn(async () => {}),
+      place: async () => {
+        detached = true;
+      },
+      restore: vi.fn(async () => {
+        detached = false;
+      }),
+    };
+    target.restore.mockRejectedValueOnce(new Error('Browser offline'));
+
+    await controller.run({ page: 'compact' }, undefined, target);
+    expect(detached).toBe(true);
+    target.prepare.mockRejectedValue(new Error('Browser offline'));
+    await expect(controller.run({}, undefined, target)).rejects.toThrow('Browser offline');
+    expect(variables.getValue('display.split')).toBe(false);
+    expect(detached).toBe(true);
+    expect(pages.activePage).toBe('home');
+
+    await expect(controller.run({}, undefined, target)).rejects.toThrow('Browser offline');
+    expect(variables.getValue('display.split')).toBe(false);
+    await expect(controller.run({ mode: 'enter' })).resolves.toBeUndefined();
+  });
+
+  it('reports the original placement failure when plugin cleanup also fails', async () => {
+    const { controller, variables } = fixture();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(
+        controller.run({}, undefined, {
+          id: 'tab',
+          prepare: async () => {},
+          place: async () => {
+            throw new Error('Could not place tab');
+          },
+          restore: vi.fn().mockRejectedValueOnce(new Error('Browser offline')),
+        }),
+      ).rejects.toThrow('Could not place tab');
+      expect(variables.getValue('display.split')).toBe(false);
+      await expect(controller.run({ mode: 'exit' })).resolves.toBeUndefined();
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('ignores a deleted return page on exit instead of throwing', async () => {

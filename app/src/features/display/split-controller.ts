@@ -1,6 +1,7 @@
 // Runtime split-screen coordinator for the owner session: tracks the active split, syncs the `display.split`
 // variable, switches/restores an optional compact page, and drives the native DisplayController.
 import { writable } from 'svelte/store';
+import { toast } from 'svelte-sonner';
 import type { EventAncestry } from '../plugins/contracts';
 import type { VariableStore } from '../automation/variables';
 import { appRequest, type AppOp, type AppRequest } from '../apps/keys';
@@ -9,11 +10,15 @@ import type { Page } from '../settings/schema';
 import { settings } from '../settings/state.svelte';
 import { currentRuntime, type RuntimeSession } from '../../app/runtime/session.svelte';
 import { releaseSplitTopmost, runAppCommand } from '../../platform/apps';
+import { connectedMonitors } from '../../platform/window';
 import { activeDisplaySplit, applyDisplaySplit } from './display';
+import type { Geometry, MonitorGeometry } from './geometry';
 import {
+  companionRegion,
   nextSplitState,
   parseSplitAction,
   sameSplit,
+  splitRect,
   type ActiveSplit,
   type SplitSpec,
 } from './split';
@@ -29,13 +34,23 @@ export type SplitHost = {
   releaseSplitTopmost(): Promise<void>;
 };
 
-type SplitCompanion = {
-  app: string;
-  windows: NonNullable<AppRequest['windows']>;
-  title: string;
+export type SplitCompanion = {
+  id: string;
+  prepare(): Promise<void>;
+  place(
+    session: string,
+    bounds: Geometry,
+    monitor: MonitorGeometry,
+    screens: readonly MonitorGeometry[],
+  ): Promise<void>;
+  restore(session: string): Promise<void>;
 };
 
-function parseCompanion(args: Record<string, unknown>): SplitCompanion | undefined {
+type AppCompanion = { kind: 'app'; request: AppRequest };
+type PluginCompanion = { kind: 'plugin'; target: SplitCompanion };
+type Companion = AppCompanion | PluginCompanion;
+
+function parseCompanion(args: Record<string, unknown>): Companion | undefined {
   if (
     args.app === undefined ||
     args.app === '' ||
@@ -43,21 +58,29 @@ function parseCompanion(args: Record<string, unknown>): SplitCompanion | undefin
   ) {
     return undefined;
   }
-  const request = appRequest('focus', {
-    app: args.app,
-    windows: args.windows,
-    window: args.window,
-    title: args.title,
-  });
   return {
-    app: request.app,
-    windows: request.windows ?? 'all',
-    title: request.title ?? '',
+    kind: 'app',
+    request: appRequest('focus', {
+      app: args.app,
+      windows: args.windows,
+      window: args.window,
+      title: args.title,
+    }),
   };
 }
 
-const sameCompanion = (a: SplitCompanion | undefined, b: SplitCompanion | undefined) =>
-  (!a && !b) || (!!a && !!b && a.app === b.app && a.windows === b.windows && a.title === b.title);
+function sameCompanion(a: Companion | undefined, b: Companion) {
+  if (a?.kind === 'plugin' && b.kind === 'plugin') {
+    return a.target.id === b.target.id;
+  }
+  return (
+    a?.kind === 'app' &&
+    b.kind === 'app' &&
+    a.request.app === b.request.app &&
+    a.request.windows === b.request.windows &&
+    a.request.title === b.request.title
+  );
+}
 
 /** True while the dashboard window is resizing/reflowing for a split transition so intermediate frames stay hidden. */
 export const splitReflowHidden = writable(false);
@@ -103,7 +126,7 @@ async function withReflowVeil<T>(enabled: boolean, work: () => Promise<T>): Prom
 export class SplitController {
   private spec: SplitSpec | null = null;
   private monitor: string | null = null;
-  private companion: SplitCompanion | undefined;
+  private companion: AppCompanion | (PluginCompanion & { session: string }) | undefined;
   private returnPage: string | undefined;
   private chain: Promise<unknown> = Promise.resolve();
 
@@ -120,8 +143,16 @@ export class SplitController {
     return { ...this.spec, monitor: this.monitor };
   }
 
-  run(args: Record<string, unknown>, ancestry?: EventAncestry): Promise<void> {
-    return this.enqueue(() => this.execute(args, ancestry));
+  run(
+    args: Record<string, unknown>,
+    ancestry?: EventAncestry,
+    target?: SplitCompanion,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return this.enqueue(() => {
+      signal?.throwIfAborted();
+      return this.execute(args, ancestry, target, signal);
+    });
   }
 
   runAppBeside(op: AppOp, args: Record<string, unknown>): Promise<void> {
@@ -140,23 +171,34 @@ export class SplitController {
     return next;
   }
 
-  private async execute(args: Record<string, unknown>, ancestry?: EventAncestry) {
+  private async execute(
+    args: Record<string, unknown>,
+    ancestry: EventAncestry | undefined,
+    target: SplitCompanion | undefined,
+    signal: AbortSignal | undefined,
+  ) {
     const action = parseSplitAction(args);
-    const companion = action.mode === 'exit' ? undefined : parseCompanion(args);
+    if (action.mode === 'exit') {
+      await this.exit(ancestry);
+      return;
+    }
+    const companion: Companion | undefined = target
+      ? { kind: 'plugin', target }
+      : parseCompanion(args);
+    if (target && this.companion?.kind === 'plugin' && this.companion.target.id === target.id) {
+      // The action can come from a newer instance of the same plugin.
+      this.companion = { ...this.companion, target };
+    }
     const switchingCompanion =
       action.mode === 'toggle' &&
       !!companion &&
       sameSplit(this.spec, action.spec) &&
       !sameCompanion(this.companion, companion);
-    const next =
-      action.mode === 'exit'
-        ? null
-        : switchingCompanion
-          ? action.spec
-          : nextSplitState(this.spec, action.mode, action.spec);
+    const next = switchingCompanion
+      ? action.spec
+      : nextSplitState(this.spec, action.mode, action.spec);
     if (next) {
-      const page = action.mode === 'exit' ? undefined : this.validPage(action.page);
-      await this.enter(next, page, companion, ancestry);
+      await this.enter(next, this.validPage(action.page), companion, ancestry, signal);
       return;
     }
     await this.exit(ancestry);
@@ -165,54 +207,39 @@ export class SplitController {
   private async enter(
     next: SplitSpec,
     page: string | undefined,
-    companion: SplitCompanion | undefined,
+    companion: Companion | undefined,
     ancestry?: EventAncestry,
+    signal?: AbortSignal,
   ) {
+    if (companion?.kind === 'plugin') {
+      await companion.target.prepare();
+    }
+    signal?.throwIfAborted();
     const wasSplit = this.spec !== null;
     const prevSpec = this.spec;
+    if (
+      this.companion?.kind === 'plugin' &&
+      (companion ? !sameCompanion(this.companion, companion) : !sameSplit(prevSpec, next))
+    ) {
+      await this.restorePluginCompanion().catch((error: unknown) => {
+        toast.error(error instanceof Error ? error.message : 'Could not restore split companion');
+      });
+    }
     const prevCompanion = this.companion;
     const beforePage = this.host.pages.activePage;
     const prevReturnPage = this.returnPage;
     const needsReflow = !sameSplit(prevSpec, next) || (!!page && page !== beforePage);
 
-    const active = await withReflowVeil(needsReflow, async () => {
-      const applied = await this.host.applyDisplay(next);
-      // Outside Tauri `applyDisplay` returns `undefined`; an explicit `null` means native placement failed.
-      if (applied === null) {
-        throw new Error('Could not split dashboard');
-      }
-      const resolved: ActiveSplit = applied ?? { ...next, monitor: null };
-      this.spec = next;
-      this.monitor = resolved.monitor;
-      if (page) {
-        if (!wasSplit) {
-          this.returnPage = beforePage;
-        }
-        this.host.pages.change(page, 'action', ancestry, { pushHistory: false });
-      }
-      this.syncVariable(true);
-      return resolved;
-    });
+    const active = await withReflowVeil(needsReflow, () =>
+      this.apply(next, page, ancestry, wasSplit, beforePage),
+    );
 
     if (!companion) {
       this.companion = sameSplit(prevSpec, next) ? prevCompanion : undefined;
       return;
     }
     try {
-      await this.host.runApp(
-        appRequest(
-          'focus',
-          {
-            app: companion.app,
-            windows: companion.windows,
-            window: companion.windows === 'window' ? companion.title : undefined,
-            title: companion.windows === 'title' ? companion.title : undefined,
-            position: 'beside',
-          },
-          active,
-        ),
-      );
-      this.companion = companion;
+      await this.place(companion, active);
     } catch (error) {
       if (!wasSplit) {
         await withReflowVeil(true, async () => {
@@ -220,21 +247,90 @@ export class SplitController {
           await this.host.applyDisplay(null).catch(() => undefined);
           this.spec = null;
           this.monitor = null;
-          this.companion = undefined;
           this.returnPage = prevReturnPage;
           if (page && this.validPage(beforePage)) {
             this.host.pages.change(beforePage, 'action', ancestry, { pushHistory: false });
           }
           this.syncVariable(false);
         });
-      } else {
+      } else if (this.companion?.kind !== 'plugin' && prevCompanion?.kind !== 'plugin') {
         this.companion = sameSplit(prevSpec, next) ? prevCompanion : undefined;
       }
       throw error;
     }
   }
 
+  private async apply(
+    spec: SplitSpec,
+    page: string | undefined,
+    ancestry: EventAncestry | undefined,
+    wasSplit: boolean,
+    beforePage: string,
+  ) {
+    const applied = await this.host.applyDisplay(spec);
+    // Outside Tauri there is no display controller; null means native placement failed.
+    if (applied === null) {
+      throw new Error('Could not split dashboard');
+    }
+    const active: ActiveSplit = applied ?? { ...spec, monitor: null };
+    this.spec = spec;
+    this.monitor = active.monitor;
+    if (page) {
+      if (!wasSplit) {
+        this.returnPage = beforePage;
+      }
+      this.host.pages.change(page, 'action', ancestry, { pushHistory: false });
+    }
+    this.syncVariable(true);
+    return active;
+  }
+
+  private async place(companion: Companion, active: ActiveSplit) {
+    const { display, position, splitSize } = companionRegion(active);
+    if (companion.kind === 'app') {
+      await this.host.runApp({ ...companion.request, display, position, splitSize });
+      this.companion = companion;
+      return;
+    }
+    const previous = this.companion?.kind === 'plugin' ? this.companion : undefined;
+    if (!previous) {
+      await this.host.releaseSplitTopmost();
+    }
+    const { screens } = await connectedMonitors();
+    const monitor = screens.find((screen) => screen.name === display);
+    if (!monitor) {
+      throw new Error('Split display disconnected');
+    }
+    const session = previous?.session ?? crypto.randomUUID().replaceAll('-', '');
+    this.companion = { ...companion, session };
+    try {
+      await companion.target.place(
+        session,
+        splitRect(monitor, { side: position, size: splitSize }),
+        monitor,
+        screens,
+      );
+    } catch (error) {
+      try {
+        await this.restorePluginCompanion();
+      } catch (restoreError) {
+        // The plugin can still recover its session when it reconnects.
+        console.warn('Could not roll back split companion', restoreError);
+      }
+      throw error;
+    }
+  }
+
+  private async restorePluginCompanion() {
+    if (this.companion?.kind === 'plugin') {
+      const { target, session } = this.companion;
+      this.companion = undefined;
+      await target.restore(session);
+    }
+  }
+
   private async exit(ancestry?: EventAncestry) {
+    const companion = this.companion;
     const restorePage = this.validPage(this.returnPage);
     await withReflowVeil(this.spec !== null || !!restorePage, async () => {
       await this.host.releaseSplitTopmost();
@@ -248,6 +344,9 @@ export class SplitController {
       }
       this.syncVariable(false);
     });
+    if (companion?.kind === 'plugin') {
+      await companion.target.restore(companion.session);
+    }
   }
 
   private validPage(id: string | undefined) {

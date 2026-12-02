@@ -4,7 +4,7 @@ import { isAppKey } from '../features/apps/keys';
 import { appParam } from '../features/apps/picker.svelte';
 import { titleParam, windowParam, windowsParam } from '../features/apps/window-params';
 import { currentRuntime } from '../app/runtime/session.svelte';
-import { splitForSession } from '../features/display/split-controller';
+import { splitForSession, type SplitCompanion } from '../features/display/split-controller';
 import { settings } from '../features/settings/state.svelte';
 
 const modeParam: Param = {
@@ -51,18 +51,17 @@ const sizeParam: Param = {
   visible: (args) => args.mode !== 'exit',
 };
 
-const pageParam: Param = {
+const legacyPageParam: Param = {
   key: 'page',
   label: 'Page',
   type: 'select',
-  default: '',
   suggestions: () => [
     { value: '', label: 'Keep current page' },
     ...settings.deck.pages
       .filter((page) => !page.island)
       .map((page) => ({ value: page.id, label: page.name })),
   ],
-  visible: (args) => args.mode !== 'exit',
+  visible: (args) => args.mode !== 'exit' && typeof args.page === 'string' && args.page.length > 0,
 };
 
 const splitAppParam: Param = {
@@ -85,12 +84,23 @@ const splitTitleParam: Param = {
   visible: (args) => args.mode !== 'exit' && isAppKey(args.app) && args.windows === 'title',
 };
 
-function splitRuntime(context: ActionContext | undefined) {
+export const splitActionParams = [modeParam, sideParam, sizeParam];
+
+export async function runSplit(
+  args: Record<string, unknown>,
+  context?: ActionContext,
+  companion?: SplitCompanion,
+) {
   const runtime = currentRuntime();
   if (!context || context.signal.aborted || !runtime?.isOwner) {
     throw new Error('Display split runtime is unavailable');
   }
-  return runtime;
+  try {
+    await splitForSession(runtime).run(args, context.eventAncestry, companion, context.signal);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : error;
+    throw new ActionFailure(typeof message === 'string' ? message : 'Could not split dashboard');
+  }
 }
 
 export function registerCoreDisplay(api: PluginApi) {
@@ -98,30 +108,15 @@ export function registerCoreDisplay(api: PluginApi) {
     id: 'display.split',
     title: 'Toggle split screen',
     params: [
-      modeParam,
-      sideParam,
-      sizeParam,
-      pageParam,
+      ...splitActionParams,
+      legacyPageParam,
       splitAppParam,
       splitWindowsParam,
       splitWindowParam,
       splitTitleParam,
     ],
     bindableVariable: () => 'display.split',
-    run: async (args, context) => {
-      const runtime = splitRuntime(context);
-      try {
-        await splitForSession(runtime).run(args, context?.eventAncestry);
-      } catch (error) {
-        throw new ActionFailure(
-          typeof error === 'string'
-            ? error
-            : error instanceof Error
-              ? error.message
-              : 'Could not split dashboard',
-        );
-      }
-    },
+    run: runSplit,
   });
   api.registerVariable({
     id: 'display.split',

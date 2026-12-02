@@ -29,6 +29,7 @@ export { currentRuntime } from './app/runtime/session.svelte';
 export { requestRuntime } from './app/runtime/client';
 export { runtimeView } from './app/runtime/state';
 export { ownerAction, whileOwner } from './plugins/owner';
+export { runSplit, splitActionParams } from './plugins/core-display';
 export {
   callPlugin,
   emitPluginEvent,

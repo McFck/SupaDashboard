@@ -53,6 +53,14 @@ export type PluginBrowserAction =
   | { kind: 'group'; group: number; collapsed: boolean }
   | { kind: 'move_tab_to_display'; tab: number; display: string }
   | { kind: 'open'; url: string; destination: 'new' | 'current' }
+  | { kind: 'check_tab_split' }
+  | {
+      kind: 'split_tab';
+      session: string;
+      url: string;
+      bounds: { left: number; top: number; width: number; height: number };
+    }
+  | { kind: 'restore_split_tab'; session: string }
   | { kind: 'window_fullscreen' }
   | { kind: 'suspend'; mode: 'toggle' | 'on' | 'off' }
   | {

@@ -10,6 +10,14 @@
   { "kind": "group", "group": 2, "collapsed": true },
   { "kind": "move_tab_to_display", "tab": 1, "display": "7" },
   { "kind": "open", "url": "https://example.org/", "destination": "new" },
+  { "kind": "check_tab_split" },
+  {
+    "kind": "split_tab",
+    "session": "12345678123412341234123456789abc",
+    "url": "https://example.org/",
+    "bounds": { "left": -900, "top": 0, "width": 900, "height": 900 }
+  },
+  { "kind": "restore_split_tab", "session": "12345678123412341234123456789abc" },
   { "kind": "window_fullscreen" },
   { "kind": "suspend", "mode": "toggle" },
   { "kind": "suspend", "mode": "on" },

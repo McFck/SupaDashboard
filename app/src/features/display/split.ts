@@ -61,6 +61,7 @@ export function parseSplitAction(args: Record<string, unknown>): SplitAction {
   if (size === undefined) {
     throw new Error(`Split size must be ${SPLIT_MIN}–${SPLIT_MAX}%`);
   }
+  // Saved split actions can still restore the page they left. New scenarios use Go to page.
   const page = typeof args.page === 'string' && args.page ? args.page : undefined;
   return { mode, spec: { side, size }, page };
 }
