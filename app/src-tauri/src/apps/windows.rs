@@ -86,7 +86,7 @@ pub fn monitors() -> Vec<Monitor> {
     list
 }
 
-fn top_level_windows() -> Vec<HWND> {
+pub(super) fn top_level_windows() -> Vec<HWND> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         unsafe { &mut *(data.0 as *mut Vec<HWND>) }.push(hwnd);
         TRUE

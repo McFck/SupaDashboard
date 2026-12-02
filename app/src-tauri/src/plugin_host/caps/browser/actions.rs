@@ -139,11 +139,20 @@ pub enum Action {
         url: String,
         destination: Destination,
     },
-    CheckTabSplit {},
+    CheckTabSplit {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cover: Option<bool>,
+    },
     SplitTab {
         session: String,
         url: String,
         bounds: DisplayBounds,
+        #[serde(skip_serializing)]
+        cover: Option<DisplayBounds>,
+    },
+    SplitWindowMarker {
+        session: String,
+        show: bool,
     },
     RestoreSplitTab {
         session: String,
@@ -201,16 +210,18 @@ impl Action {
             Self::Open { url, .. } | Self::SplitTab { url, .. } if !web_url(url, 2048) => {
                 Err("Enter a valid HTTP or HTTPS URL")
             }
-            Self::SplitTab { session, .. } | Self::RestoreSplitTab { session }
+            Self::SplitTab { session, .. }
+            | Self::RestoreSplitTab { session }
+            | Self::SplitWindowMarker { session, .. }
                 if !hex(session, 32) =>
             {
                 Err("Invalid browser split session")
             }
-            Self::SplitTab { bounds, .. }
-                if bounds.left.unsigned_abs() > 131_072
-                    || bounds.top.unsigned_abs() > 131_072
-                    || !(1..=131_072).contains(&bounds.width)
-                    || !(1..=131_072).contains(&bounds.height) =>
+            Self::SplitTab { bounds, cover, .. }
+                if !valid_window_bounds(bounds)
+                    || cover
+                        .as_ref()
+                        .is_some_and(|bounds| !valid_window_bounds(bounds)) =>
             {
                 Err("Invalid browser window bounds")
             }
@@ -264,8 +275,9 @@ impl Action {
             Self::Group { .. } => "Could not change tab group",
             Self::MoveTabToDisplay { .. } => "Could not move tab to display",
             Self::Open { .. } => "Could not open website",
-            Self::CheckTabSplit {} => "Reload WebCompanion in your browser",
+            Self::CheckTabSplit { .. } => "Reload WebCompanion in your browser",
             Self::SplitTab { .. } => "Could not split browser tab",
+            Self::SplitWindowMarker { .. } => "Could not identify the split browser window",
             Self::RestoreSplitTab { .. } => "Could not restore browser tab",
             Self::Page { .. } => "Could not control this page",
             Self::Media { .. } => "Could not control browser media",
@@ -274,6 +286,13 @@ impl Action {
             Self::Pointer { .. } => "Browser touchpad unavailable",
         }
     }
+}
+
+fn valid_window_bounds(bounds: &DisplayBounds) -> bool {
+    bounds.left.unsigned_abs() <= 131_072
+        && bounds.top.unsigned_abs() <= 131_072
+        && (1..=131_072).contains(&bounds.width)
+        && (1..=131_072).contains(&bounds.height)
 }
 
 #[cfg(test)]
@@ -427,6 +446,25 @@ mod tests {
         for action in serde_json::from_str::<Vec<Action>>(fixture).unwrap() {
             assert_eq!(action.validate_input(), Ok(()));
         }
+    }
+
+    #[test]
+    fn physical_split_bounds_stay_inside_the_native_bridge() {
+        let browser = json!({
+            "kind": "split_tab",
+            "session": "12345678123412341234123456789abc",
+            "url": "https://example.org/",
+            "bounds": { "left": 0, "top": 0, "width": 900, "height": 900 }
+        });
+        let mut native = browser.clone();
+        native["cover"] = json!({ "left": 0, "top": 0, "width": 900, "height": 0 });
+        let invalid = serde_json::from_value::<Action>(native.clone()).unwrap();
+        assert!(invalid.validate_input().is_err());
+
+        native["cover"]["height"] = json!(1350);
+        let action = serde_json::from_value::<Action>(native).unwrap();
+        assert_eq!(action.validate_input(), Ok(()));
+        assert_eq!(serde_json::to_value(action).unwrap(), browser);
     }
 
     #[test]

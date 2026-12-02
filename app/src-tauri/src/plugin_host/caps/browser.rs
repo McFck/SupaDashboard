@@ -176,15 +176,25 @@ pub async fn plugin_browser_action(
     let completion = completion.map(|id| id.channel_on(webview.clone()));
     let result = async {
         action.validate_input()?;
-        let (reply, result) = oneshot::channel();
-        watched(&webview, &plugin, watch, |watcher| {
-            watcher.bridge.send(RequestAction { action, reply })
-        })?;
-        timeout(wire::DEADLINE * 2, result)
-            .await
-            .map_err(|_| "Browser did not respond")?
-            .map_err(|_| "Browser is offline")?
-            .map_err(String::from)
+        match &action {
+            Action::SplitWindowMarker { .. } => {
+                Err("Split window markers are managed by the dashboard".into())
+            }
+            Action::SplitTab {
+                session,
+                cover: Some(bounds),
+                ..
+            } => {
+                if webview.label() != "main" {
+                    return Err("The dashboard must place the split window".into());
+                }
+                let session = session.clone();
+                let bounds = bounds.clone();
+                send_action(&webview, &plugin, watch, action).await?;
+                cover_split_window(&webview, &plugin, watch, session, bounds).await
+            }
+            _ => send_action(&webview, &plugin, watch, action).await,
+        }
     }
     .await;
     if let Some(completion) = completion {
@@ -192,6 +202,68 @@ pub async fn plugin_browser_action(
         let _ = completion.send(result.as_ref().err());
     }
     result
+}
+
+async fn send_action(
+    webview: &Webview,
+    plugin: &str,
+    watch: u32,
+    action: Action,
+) -> Result<(), String> {
+    let (reply, result) = oneshot::channel();
+    watched(webview, plugin, watch, |watcher| {
+        watcher.bridge.send(RequestAction { action, reply })
+    })?;
+    timeout(wire::DEADLINE * 2, result)
+        .await
+        .map_err(|_| "Browser did not respond")?
+        .map_err(|_| "Browser is offline")?
+        .map_err(String::from)
+}
+
+async fn cover_split_window(
+    webview: &Webview,
+    plugin: &str,
+    watch: u32,
+    session: String,
+    bounds: wire::DisplayBounds,
+) -> Result<(), String> {
+    let placement = async {
+        send_action(
+            webview,
+            plugin,
+            watch,
+            Action::SplitWindowMarker {
+                session: session.clone(),
+                show: true,
+            },
+        )
+        .await?;
+        let session = session.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::apps::browser_split::cover(
+                &session,
+                bounds.left,
+                bounds.top,
+                bounds.width as i32,
+                bounds.height as i32,
+            )
+        })
+        .await
+        .map_err(|_| "Could not place the split browser window")?
+    }
+    .await;
+    let cleanup = send_action(
+        webview,
+        plugin,
+        watch,
+        Action::SplitWindowMarker {
+            session,
+            show: false,
+        },
+    )
+    .await;
+    placement.and(cleanup)
 }
 
 #[tauri::command]

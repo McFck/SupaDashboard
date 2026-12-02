@@ -165,6 +165,7 @@ export const pluginAutomation = {
 };
 
 export const pluginBrowser = {
+  splitTaskbarCover: true,
   watch: (plugin: string, onSnapshot: (snapshot: PluginBrowserSnapshot) => void) =>
     invoke<number>('plugin_browser_watch', { plugin, events: new Channel(onSnapshot) }),
   unwatch: (plugin: string, watch: number) =>

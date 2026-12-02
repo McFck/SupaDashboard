@@ -1,5 +1,6 @@
 //! App control: open, focus, toggle, minimize and close any app, and watch its live state.
 mod actions;
+pub(crate) mod browser_split;
 mod exit;
 mod icon_store;
 mod icons;

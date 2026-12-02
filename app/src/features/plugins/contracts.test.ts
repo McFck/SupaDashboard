@@ -47,13 +47,20 @@ it('keeps an action fixture for every browser command in the kit', () => {
     group: [{ kind: 'group', group: 2, collapsed: true }],
     move_tab_to_display: [{ kind: 'move_tab_to_display', tab: 1, display: '7' }],
     open: [{ kind: 'open', url: 'https://example.org/', destination: 'new' }],
-    check_tab_split: [{ kind: 'check_tab_split' }],
+    check_tab_split: [{ kind: 'check_tab_split' }, { kind: 'check_tab_split', cover: true }],
     split_tab: [
       {
         kind: 'split_tab',
         session: '12345678123412341234123456789abc',
         url: 'https://example.org/',
         bounds: { left: -900, top: 0, width: 900, height: 900 },
+      },
+      {
+        kind: 'split_tab',
+        session: '12345678123412341234123456789abc',
+        url: 'https://example.org/',
+        bounds: { left: -900, top: 0, width: 900, height: 900 },
+        cover: { left: -1350, top: 0, width: 1350, height: 1350 },
       },
     ],
     restore_split_tab: [{ kind: 'restore_split_tab', session: '12345678123412341234123456789abc' }],

@@ -70,7 +70,14 @@ pub fn place(
     let topmost = split_size.is_some()
         && unsafe { IsWindowVisible(win) }.as_bool()
         && !unsafe { IsIconic(win) }.as_bool();
-    let desired = region_rect(area, pos, split_size.unwrap_or(50));
+    snap(
+        win,
+        region_rect(area, pos, split_size.unwrap_or(50)),
+        topmost,
+    )
+}
+
+pub(super) fn snap(win: HWND, desired: Rect, topmost: bool) -> Result<(), String> {
     unmaximize(win)?;
     let before = unsafe { MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST) };
     position_window(win, expand_for_frame(desired, frame_insets(win)), topmost)?;
@@ -371,6 +378,10 @@ mod tests {
         place(win.0, Some(id), Some(Position::Right), None).unwrap();
         unsafe { GetWindowRect(win.0, &mut after) }.unwrap();
         assert_eq!(rect(after), region_rect(screen.work, Position::Right, 50));
+        snap(win.0, expected, true).unwrap();
+        unsafe { GetWindowRect(win.0, &mut after) }.unwrap();
+        assert_eq!(rect(after), expected);
+        assert!(split_restore::is_topmost(win.0));
         assert!(!unsafe { IsWindowVisible(win.0) }.as_bool());
         assert_eq!(unsafe { GetForegroundWindow() }, foreground);
     }
